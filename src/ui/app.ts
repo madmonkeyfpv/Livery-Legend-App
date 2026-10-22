@@ -5,7 +5,10 @@ import { assembleModel, type AssembledModel } from '../msfs/assemble';
 import { PART_CLASSES, profileMatches, validateProfile, type AircraftProfile, type PartClass } from '../msfs/profile';
 import { buildFrame, type SideFrame } from '../paint/frame';
 import { buildSheets, classifyParts, paintableSheet, type Sheet } from '../paint/classify';
-import { defaultDesign, type Design } from '../paint/design';
+import { defaultDesign, type Design, type LogoLayer } from '../paint/design';
+import { decodeLogo, newLogoId, setLogo } from '../paint/logos';
+import { AI_ENDPOINT, fetchLogoImage, requestLivery } from '../ai/client';
+import { applyAiLivery, type PendingLogo } from '../ai/apply';
 import { buildArt, type DoorBox } from '../paint/art';
 import { doorBoxes } from '../paint/painter';
 import { finalizePixels, previewSurface, renderPreviewSheet, renderSheet, type BaseMode, type PaintJob } from '../paint/render';
@@ -49,11 +52,108 @@ export class App {
   constructor() {
     this.preview = new Preview($('preview'));
     this.bindUpload();
-    $('design').appendChild(designPanel(this.design, () => this.scheduleRepaint()));
+    this.renderDesignPanel();
+    this.bindAi();
     this.buildExportForm();
     $('profile-file').addEventListener('change', (e) => this.loadProfileFile((e.target as HTMLInputElement).files?.[0]));
     $('profile-template').addEventListener('click', () => this.downloadProfileTemplate());
     $('load-aircraft').addEventListener('click', () => this.loadSelectedAircraft());
+  }
+
+  private renderDesignPanel(): void {
+    $('design').replaceChildren(
+      designPanel(this.design, {
+        onChange: () => this.scheduleRepaint(),
+        rebuild: () => this.renderDesignPanel(),
+        addLogoFile: async (file) => {
+          try {
+            await this.addLogo(file, { name: file.name.replace(/\.[^.]+$/, ''), url: 'upload', placement: 'fin', size: 0.5, mirrorRight: false });
+            this.renderDesignPanel();
+            this.scheduleRepaint();
+          } catch (e) {
+            this.status(`Logo not added: ${(e as Error).message}`, 'error');
+          }
+        },
+      }),
+    );
+  }
+
+  private async addLogo(blob: Blob, meta: PendingLogo): Promise<void> {
+    const img = await decodeLogo(blob);
+    const layer: LogoLayer = {
+      id: newLogoId(),
+      name: meta.name,
+      source: meta.url,
+      enabled: true,
+      placement: meta.placement,
+      size: meta.size,
+      dx: 0,
+      dy: 0,
+      mirrorRight: meta.mirrorRight,
+    };
+    setLogo(layer.id, img);
+    this.design.logos.push(layer);
+  }
+
+  // ------------------------------------------------------------ AI livery
+
+  private bindAi(): void {
+    const box = $('ai');
+    if (!AI_ENDPOINT) {
+      box.querySelector<HTMLElement>('.ai-form')!.hidden = true;
+      box.querySelector<HTMLElement>('.ai-off')!.hidden = false;
+      return;
+    }
+    $('ai-go').addEventListener('click', () => this.generateLivery());
+    $<HTMLTextAreaElement>('ai-prompt').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) this.generateLivery();
+    });
+  }
+
+  private aiBusy = false;
+
+  private async generateLivery(): Promise<void> {
+    const prompt = $<HTMLTextAreaElement>('ai-prompt').value.trim();
+    if (!prompt || this.aiBusy) return;
+    this.aiBusy = true;
+    const btn = $<HTMLButtonElement>('ai-go');
+    const out = $('ai-result');
+    btn.disabled = true;
+    out.replaceChildren(h('p', { class: 'hint' }, 'Researching and designing… this can take a minute or two.'));
+    try {
+      const entry = this.resolved?.entry;
+      const raw = await requestLivery({
+        prompt,
+        aircraft: entry ? { title: entry.title, manufacturer: entry.manufacturer, type: entry.type } : undefined,
+      });
+      const applied = applyAiLivery(this.design, raw);
+      this.design = applied.design;
+      const failed: string[] = [];
+      for (const logo of applied.logos) {
+        try {
+          await this.addLogo(await fetchLogoImage(logo.url), logo);
+        } catch (e) {
+          failed.push(`${logo.name}: ${(e as Error).message}`);
+        }
+      }
+      this.renderDesignPanel();
+      this.repaint();
+      const parts: (HTMLElement | null)[] = [
+        h('p', {}, applied.summary || 'Design applied.'),
+        applied.logos.length ? h('p', { class: 'hint' }, `Logos: ${applied.logos.length - failed.length} of ${applied.logos.length} loaded.`) : null,
+        ...failed.map((f) => h('p', { class: 'hint warn' }, `Couldn't load ${f}. You can add the image yourself under Design → Logos.`)),
+        applied.sources.length
+          ? h('details', { class: 'sub' }, h('summary', {}, 'Sources'), h('ul', { class: 'sources' }, ...applied.sources.map((u) => h('li', {}, h('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, u)))))
+          : null,
+      ];
+      out.replaceChildren(...parts.filter((p): p is HTMLElement => p !== null));
+      this.status(this.frame ? 'AI livery applied. Fine-tune it below.' : 'AI livery ready. Upload an aircraft to see it painted.', 'ok');
+    } catch (e) {
+      out.replaceChildren(h('p', { class: 'hint warn' }, `Couldn't generate a livery: ${(e as Error).message}`));
+    } finally {
+      btn.disabled = false;
+      this.aiBusy = false;
+    }
   }
 
   // ------------------------------------------------------------ status

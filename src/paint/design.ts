@@ -3,10 +3,42 @@ export interface OptColor {
   hex: string;
 }
 
-export type CheatStyle = 'none' | 'single' | 'double' | 'thickthin';
-export type SwooshStyle = 'none' | 'sweep' | 'band' | 'wave';
-export type FinDesign = 'none' | 'split' | 'stripe' | 'diagonal' | 'swoosh';
-export type WingtipMode = 'off' | 'one' | 'two';
+export const CHEAT_STYLES = ['none', 'single', 'double', 'thickthin'] as const;
+export const SWOOSH_STYLES = ['none', 'sweep', 'band', 'wave'] as const;
+export const FIN_DESIGNS = ['none', 'split', 'stripe', 'diagonal', 'swoosh'] as const;
+export const WINGTIP_MODES = ['off', 'one', 'two'] as const;
+export const TITLE_FONTS = ['modern', 'classic', 'italic'] as const;
+export const LOGO_PLACEMENTS = ['fin', 'fuselage-fwd', 'fuselage-aft', 'nose'] as const;
+
+export type CheatStyle = (typeof CHEAT_STYLES)[number];
+export type SwooshStyle = (typeof SWOOSH_STYLES)[number];
+export type FinDesign = (typeof FIN_DESIGNS)[number];
+export type WingtipMode = (typeof WINGTIP_MODES)[number];
+export type TitleFont = (typeof TITLE_FONTS)[number];
+export type LogoPlacement = (typeof LOGO_PLACEMENTS)[number];
+
+/**
+ * A logo/emblem layer. The pixels live outside the design (see paint/logos.ts),
+ * keyed by `id`, so the design itself stays plain JSON.
+ */
+export interface LogoLayer {
+  id: string;
+  name: string;
+  /** Where the image came from (a URL found by the AI, or "upload"). */
+  source: string;
+  enabled: boolean;
+  placement: LogoPlacement;
+  /** Height as a fraction of the fin height (fin) or fuselage height (elsewhere). */
+  size: number;
+  /** Offsets in the same units, -0.5..0.5. */
+  dx: number;
+  dy: number;
+  /**
+   * Directional emblems face forward on both sides, i.e. appear mirrored on the
+   * right side. Off for lettering, which must read normally on both sides.
+   */
+  mirrorRight: boolean;
+}
 
 export interface Design {
   fuselage: { base: string; belly: OptColor; bellyLine: number };
@@ -19,10 +51,27 @@ export interface Design {
   text: {
     titles: string;
     titlesColor: string;
+    titlesFont: TitleFont;
     registration: string;
     regTop: boolean;
   };
+  logos: LogoLayer[];
 }
+
+/** Slider ranges, shared by the UI and by validation of AI-generated designs. */
+export const DESIGN_RANGES = {
+  'fuselage.bellyLine': [0.05, 0.6],
+  'cheatline.height': [0.1, 0.95],
+  'cheatline.thickness': [0.01, 0.2],
+  'swoosh.start': [0.05, 0.85],
+  'swoosh.height': [-0.2, 0.9],
+  'swoosh.rise': [0, 1.5],
+  'swoosh.thickness': [0.05, 1],
+  'fin.position': [0, 1],
+  'fin.size': [0.02, 0.8],
+  'logo.size': [0.05, 1.2],
+  'logo.offset': [-0.5, 0.5],
+} as const satisfies Record<string, readonly [number, number]>;
 
 export function defaultDesign(): Design {
   return {
@@ -33,7 +82,8 @@ export function defaultDesign(): Design {
     engines: { cowling: { on: true, hex: '#1d4e89' }, pylon: { on: false, hex: '#c9ced6' } },
     wings: { upper: { on: false, hex: '#d8dbe0' }, lower: { on: false, hex: '#c9ced6' } },
     wingtips: { mode: 'two', color: '#1d4e89', color2: '#e0a526' },
-    text: { titles: 'LIVERY LEGEND', titlesColor: '#1d4e89', registration: 'XX-LVY', regTop: false },
+    text: { titles: 'LIVERY LEGEND', titlesColor: '#1d4e89', titlesFont: 'modern', registration: 'XX-LVY', regTop: false },
+    logos: [],
   };
 }
 

@@ -1,7 +1,7 @@
 import './styles.css';
 import { App } from './ui/app';
 
-const NOTICE_KEY = 'livery-legend-notice-v1';
+const NOTICE_KEY = 'livery-legend-notice-v2';
 
 function showNotice(force = false): void {
   const dlg = document.getElementById('notice') as HTMLDialogElement;

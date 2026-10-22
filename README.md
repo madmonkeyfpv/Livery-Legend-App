@@ -10,10 +10,16 @@ Everything runs locally in your browser. Your aircraft files are never uploaded 
 
 > **Rights and usage.** You are responsible for the rights to any artwork you use. Do not
 > distribute or sell liveries that contain logos, trademarks or artwork you do not have rights
-> to. Livery Legend ships no logos and no operator presets.
+> to. Livery Legend ships no logos and no operator presets; logos the AI finds online belong to
+> their owners.
 
 ## Using it
 
+0. **Describe a livery (optional).** Type a prompt such as *"create a retro looking 1960s livery
+   for this aircraft"*, or name a real operator and era. An AI (Claude, with web search) researches
+   it and fills in every design setting, finds logo images and loads them as logo layers. Only
+   the prompt text and the aircraft name are sent; you can do this before or after uploading.
+   Everything it sets stays editable.
 1. **Upload** a `.zip` of the aircraft package: its `SimObjects` folder plus `manifest.json` and
    `layout.json`. The zip may wrap everything in the package folder or not. Multi-GB zips are
    fine: only the zip directory is read up front and individual files are inflated on demand.
@@ -74,6 +80,32 @@ not implemented yet.
 * **DDS** (`src/dds`): decodes BC1/BC2/BC3 and 32-bit (BC7 falls back to grey), picking a mip
   or downsampling while decoding; encodes single-level BC1 in TypeScript.
 
+### AI proxy (`worker/`)
+
+The static site can't hold an API key, so AI requests go through a small Cloudflare Worker:
+
+* `POST /design` calls `claude-opus-5-5` with the web search and web fetch tools and a strict
+  `submit_livery` tool whose schema is `src/ai/schema.ts`; the app validates and clamps the result
+  (`src/ai/apply.ts`) before applying it. Server-side refusal fallbacks are enabled
+  (`fallbacks: "default"`).
+* `GET /image?url=` fetches a logo image (public http(s) hosts only, images only, up to 8 MB) so the
+  browser can paint it. The app removes plain white backgrounds and trims the image.
+
+Deploy it once:
+
+```sh
+cd worker
+npm install
+npx wrangler secret put ANTHROPIC_API_KEY   # your Claude API key
+# edit ALLOWED_ORIGINS in wrangler.toml if your Pages origin differs
+npx wrangler deploy
+```
+
+Then set the repository variable **AI_ENDPOINT** (Settings → Secrets and variables → Actions →
+Variables) to the worker URL and re-run the Pages workflow. Without it, the AI box is hidden.
+Requests are limited per IP (5 a minute, `wrangler.toml`) and only accepted from
+`ALLOWED_ORIGINS`; each generation costs Claude API usage on your account.
+
 ### Aircraft profiles
 
 Detection is automatic. For refinements, load a JSON profile before loading the model (the
@@ -102,7 +134,10 @@ Classes: `fuselage`, `fin`, `wing`, `wingtip`, `engine`, `pylon`, `gear`, `noseD
 ```sh
 npm install
 npm run dev       # local dev server
-npm test          # Vitest: parsers, glTF slicing/skinning, DDS round-trip, package writer, painting
+npm test          # Vitest: parsers, glTF slicing/skinning, DDS round-trip, package writer, painting, AI validation
+# AI locally: run `npx wrangler dev` in worker/ (ANTHROPIC_API_KEY in worker/.dev.vars,
+# ALLOWED_ORIGINS including http://localhost:5173), then:
+VITE_AI_ENDPOINT=http://localhost:8787 npm run dev
 npm run build     # type-check and build to dist/
 ```
 

@@ -138,3 +138,12 @@ progress { width: 100%; margin-top: 8px; }
   .panels { grid-template-columns: 1fr; max-height: none; }
   .tagline { display: none; }
 }
+
+.ai textarea { width: 100%; resize: vertical; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; }
+.ai h2 span { background: var(--warn); }
+.ai-result p { margin: 6px 0; }
+.ai-result .warn, .hint.warn { color: var(--warn); }
+.sources { margin: 4px 0; padding-left: 18px; font-size: 12px; word-break: break-all; }
+.logo-layer { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
+.logo-head { display: flex; justify-content: space-between; align-items: center; }
+.logo-head .field { margin: 0; }

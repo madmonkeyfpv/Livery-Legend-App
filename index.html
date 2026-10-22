@@ -10,12 +10,25 @@
   <body>
     <header class="topbar">
       <div class="brand">Livery Legend <span class="badge">DEMO</span></div>
-      <div class="tagline">MSFS 2020 livery painter · runs entirely in your browser · nothing is uploaded</div>
+      <div class="tagline">MSFS 2020 livery painter · your aircraft files never leave your browser</div>
       <button id="show-notice" class="link" type="button">Rights &amp; usage</button>
     </header>
 
     <main class="layout">
       <aside class="sidebar">
+        <section id="ai" class="step ai">
+          <h2><span>✦</span> Describe a livery</h2>
+          <div class="ai-form">
+            <textarea id="ai-prompt" rows="3" maxlength="1000" placeholder="e.g. a retro 1960s livery with a navy cheatline and a gold fin emblem, or name a real airline and era"></textarea>
+            <div class="row">
+              <button id="ai-go" class="primary" type="button">Generate livery</button>
+            </div>
+            <p class="hint">Uses an online AI service with web search. Only this text and the aircraft name are sent; your aircraft files never leave the browser. Logos found online belong to their owners: check you have the rights before sharing or selling a livery.</p>
+            <div id="ai-result" class="ai-result"></div>
+          </div>
+          <p class="ai-off hint" hidden>AI livery generation isn't configured for this build.</p>
+        </section>
+
         <section class="step" data-step="1">
           <h2><span>1</span> Upload aircraft</h2>
           <label id="drop" class="drop">
@@ -72,7 +85,8 @@
     <dialog id="notice" class="notice">
       <h2>Before you start</h2>
       <p><strong>You are responsible for the rights to any artwork you use.</strong> Do not distribute or sell liveries that contain logos, trademarks or artwork you do not have rights to.</p>
-      <p>Livery Legend ships no logos and no operator presets. Everything you design is processed locally in your browser; your aircraft files are never uploaded.</p>
+      <p>Livery Legend ships no logos and no operator presets. If you ask the AI to recreate a real livery, it may fetch logos from the internet: those are trademarks and artwork of their owners, and using them is your responsibility.</p>
+      <p>Your aircraft files are processed locally in your browser and never uploaded. Only the text of an AI livery request (and the aircraft name) is sent to the AI service.</p>
       <p>This is a demo build: exported textures and thumbnails carry a "DEMO" watermark.</p>
       <form method="dialog"><button class="primary" value="ok">I understand</button></form>
     </dialog>

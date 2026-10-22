@@ -4,7 +4,8 @@
 // continuous across sheet seams, tapers and onto the fin.
 
 import { createCanvas, type ArtImage, type Ctx2D } from './canvas';
-import { contrastText, hexToRgb, type Design } from './design';
+import { contrastText, hexToRgb, type Design, type LogoLayer, type TitleFont } from './design';
+import { getLogo } from './logos';
 import type { SideFrame } from './frame';
 import type { AircraftProfile } from '../msfs/profile';
 
@@ -142,15 +143,19 @@ function fillPoly(ctx: Ctx2D, pts: Pt[], color: string): void {
   ctx.fill();
 }
 
-const FONT = '"Arial Black", "Helvetica Neue", Arial, sans-serif';
+const FONTS: Record<TitleFont, (px: number) => string> = {
+  modern: (px) => `900 ${px}px "Arial Black", "Helvetica Neue", Arial, sans-serif`,
+  classic: (px) => `700 ${px}px Georgia, "Times New Roman", Times, serif`,
+  italic: (px) => `italic 800 ${px}px "Helvetica Neue", Arial, sans-serif`,
+};
 
 /** Draw text centred at pixel (cx, cy), at most maxW px wide, mirrored for the right side. */
-function drawText(ctx: Ctx2D, text: string, cx: number, cy: number, hPx: number, maxW: number, color: string, mirror: boolean): void {
+function drawText(ctx: Ctx2D, text: string, cx: number, cy: number, hPx: number, maxW: number, color: string, mirror: boolean, font: TitleFont = 'modern'): void {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.translate(cx, cy);
   if (mirror) ctx.scale(-1, 1);
-  ctx.font = `900 ${Math.round(hPx)}px ${FONT}`;
+  ctx.font = FONTS[font](Math.round(hPx));
   const w = ctx.measureText(text).width;
   const sx = w > maxW ? maxW / w : 1;
   ctx.scale(sx, 1);
@@ -179,6 +184,29 @@ function regionColor(ctx: Ctx2D, x: number, y: number, w: number, h: number): st
 export function registrationSuffix(reg: string): string {
   const alnum = reg.replace(/[^A-Za-z0-9]/g, '');
   return alnum.slice(-2);
+}
+
+/** Centre (s, v) and height (m) of a logo in side-view art space, or null if it can't be placed. */
+export function logoPlacement(f: SideFrame, logo: LogoLayer): { s: number; v: number; height: number } | null {
+  const len = f.length, H = f.H;
+  switch (logo.placement) {
+    case 'fin': {
+      if (!f.fin) return null;
+      const fh = f.fin.vTop - H;
+      const t = Math.min(1, Math.max(0, 0.5 + logo.dy));
+      const le = f.fin.leRoot + (f.fin.leTop - f.fin.leRoot) * t;
+      const te = f.fin.teRoot + (f.fin.teTop - f.fin.teRoot) * t;
+      return { s: le + (te - le) * (0.5 + logo.dx), v: H + t * fh, height: logo.size * fh };
+    }
+    case 'fuselage-fwd':
+      return { s: (0.2 + logo.dx) * len, v: (0.72 + logo.dy) * H, height: logo.size * H };
+    case 'fuselage-aft':
+      return { s: (0.72 + logo.dx) * len, v: (0.6 + logo.dy) * H, height: logo.size * H };
+    case 'nose':
+      return { s: (0.07 + logo.dx) * len, v: (0.62 + logo.dy) * H, height: logo.size * H };
+    default:
+      return null;
+  }
 }
 
 function sideArt(f: SideFrame, d: Design, profile: AircraftProfile | undefined, widthPx: number, mirror: boolean): ArtImage {
@@ -240,12 +268,27 @@ function sideArt(f: SideFrame, d: Design, profile: AircraftProfile | undefined, 
   fillPoly(ctx, swooshPolygon(f, d.swoosh), d.swoosh.color);
   ctx.restore();
 
-  // Text, in pixel space.
+  // Logos and text, in pixel space.
   const pl = placements(profile);
   const toPx = (s: number, v: number): Pt => [(s - u0) * ppm, (v1 - v) * ppm];
+  for (const logo of d.logos) {
+    const place = logoPlacement(f, logo);
+    const img = getLogo(logo.id);
+    if (!logo.enabled || !place || !img) continue;
+    const [cx, cy] = toPx(place.s, place.v);
+    const hPx = place.height * ppm, wPx = (hPx * img.w) / img.h;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(cx, cy);
+    // The right-side canvas is seen mirrored: flip lettering back so it reads
+    // normally; leave directional emblems so they face forward on both sides.
+    if (mirror && !logo.mirrorRight) ctx.scale(-1, 1);
+    ctx.drawImage(img.canvas, -wPx / 2, -hPx / 2, wPx, hPx);
+    ctx.restore();
+  }
   if (d.text.titles.trim()) {
     const [cx, cy] = toPx(pl.titles.L * len, pl.titles.Y * H);
-    drawText(ctx, d.text.titles.trim(), cx, cy, pl.titles.height * H * ppm, 0.4 * len * ppm, d.text.titlesColor, mirror);
+    drawText(ctx, d.text.titles.trim(), cx, cy, pl.titles.height * H * ppm, 0.4 * len * ppm, d.text.titlesColor, mirror, d.text.titlesFont);
   }
   if (d.text.registration.trim()) {
     const reg = d.text.registration.trim().toUpperCase();
