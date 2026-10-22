@@ -1,0 +1,18 @@
+{
+  "name": "Fenix A320 (IAE)",
+  "match": { "folder": "fnx.?32|fenix", "title": "A3[12]\\d" },
+  "anchors": {
+    "wingtip_fence_L": "Wingtip_Left",
+    "wingtip_fence_R": "Wingtip_Right",
+    "Engine_Blades_L_IAE": "Engine_IAE_Blades_L",
+    "Engine_Blades_R_IAE": "Engine_IAE_Blades_R"
+  },
+  "nodeClasses": {
+    "pylon": "pylon",
+    "wingtip|fence|sharklet": "wingtip"
+  },
+  "registration": { "L": 0.715, "Y": 0.8, "height": 0.11 },
+  "titles": { "L": 0.3, "Y": 0.8, "height": 0.15 },
+  "windowLineY": 0.62,
+  "notes": "Exterior registrations are painted (atc_id_enable=0 in the base aircraft.cfg)."
+}
