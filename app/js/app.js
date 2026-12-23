@@ -390,6 +390,11 @@ async function saveFile(blob, fileName) {
       if (!['unavailable', 'not_granted', 'capability_disabled', 'capability_removed'].includes(code)) { toast('Could not save ' + fileName + ': ' + ((err && (err.message || err.code)) || err), true); return false; }
     }
   }
+  if (window.claude) {
+    // inside Claude's viewer, which blocks plain downloads, without the downloads capability
+    toast('Saving files is not available in this view. Open Livery Legend in Claude on your computer to download.', true);
+    return false;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = fileName;
