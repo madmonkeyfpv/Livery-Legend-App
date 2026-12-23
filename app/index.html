@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Livery Legend</title>
+<meta name="claude:search" content="Livery Legend turns livery artwork into files for the NVAN A320 Professional paint kit. Drop PNG, Photoshop, Krita or ZIP files and it renames, resizes, flattens and repairs each sheet, writes nvan-livery.json and packages a ready-to-import ZIP. A side-view preview shows the livery on the aircraft. A livery converter, packager and checker for flight simulator repaints.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><b>Livery Legend</b><span class="for">for the NVAN A320 Professional</span></div>
+  <a class="kitlink" href="https://github.com/nvan/a320-professional-paint-kit">Paint kit</a>
+</header>
+
+<section class="stage" id="stage">
+  <div class="stage-in">
+    <div class="intro" id="intro">
+      <h1>Drop a livery. Get files NVAN can import.</h1>
+      <p>PNG, Photoshop, Krita, OpenRaster, TGA, DDS, a ZIP or a whole folder. Guides left on, odd names, wrong size, upside down, see-through: each sheet is rebuilt to the paint kit's spec, with <code>nvan-livery.json</code> and a ZIP ready for the Liveries tab.</p>
+      <div class="actions">
+        <label class="btn primary" for="pick-files">Choose files</label>
+        <input id="pick-files" type="file" multiple hidden accept=".png,.psd,.psb,.kra,.ora,.tga,.dds,.jpg,.jpeg,.webp,.bmp,.zip,.json,.cfg">
+        <label class="btn" for="pick-folder">Choose a folder</label>
+        <input id="pick-folder" type="file" webkitdirectory multiple hidden>
+        <button class="btn ghost" id="demo" type="button">Try the kit's example</button>
+        <button class="btn ghost" id="demo-broken" type="button">Example with export mistakes</button>
+      </div>
+    </div>
+    <figure class="plane">
+      <canvas id="profile" width="1400" height="430" aria-label="Side view of the A320 with the livery"></canvas>
+      <figcaption>
+        <div class="seg" role="group" aria-label="Side">
+          <button type="button" data-side="left" class="on">Left side</button>
+          <button type="button" data-side="right">Right side</button>
+        </div>
+        <div class="seg" role="group" aria-label="Engines" id="engine-seg">
+          <button type="button" data-engine="a320_engines_cfm" class="on">CFM</button>
+          <button type="button" data-engine="a320_engines_iae">IAE</button>
+          <button type="button" data-engine="a320_engines_leap">LEAP</button>
+        </div>
+        <span class="approx">Approximate side view</span>
+      </figcaption>
+    </figure>
+  </div>
+  <div class="dropveil" id="dropveil"><div>Drop to convert</div></div>
+</section>
+
+<div class="status" id="status" role="status" aria-live="polite"></div>
+
+<main id="work" hidden>
+  <nav class="liveries" id="liveries" aria-label="Liveries"></nav>
+  <div class="grid">
+    <section class="sheets-col">
+      <h2>Sheets</h2>
+      <p class="lede" id="coverage"></p>
+      <div class="sheets" id="sheets"></div>
+      <div id="extras"></div>
+    </section>
+    <aside class="side">
+      <form id="meta" autocomplete="off">
+        <h2>Livery details</h2>
+        <p class="lede">Saved as <code>nvan-livery.json</code>.</p>
+        <label for="f-name">Name</label>
+        <input id="f-name" name="name" required>
+        <small class="msg" id="m-name"></small>
+        <label for="f-reg">Registration</label>
+        <input id="f-reg" name="registration" placeholder="EC-ABC" spellcheck="false">
+        <small class="msg" id="m-reg"></small>
+        <label for="f-selcal">SELCAL</label>
+        <div class="row"><input id="f-selcal" name="selcal" placeholder="AK-FP" spellcheck="false"><button type="button" class="btn small" id="dice" title="New random SELCAL">New code</button></div>
+        <small class="msg" id="m-selcal"></small>
+        <label class="check"><input type="checkbox" id="f-painted"> Registration is painted on the sheets</label>
+        <small class="msg" id="m-painted">Otherwise NVAN adds it for you.</small>
+      </form>
+      <section class="opts">
+        <h2>Repairs</h2>
+        <label class="check"><input type="checkbox" id="o-guides" checked> Take out guides left visible</label>
+        <label class="check"><input type="checkbox" id="o-details" checked> Put the details layer back on top</label>
+        <label for="o-stencils">Stencil markings</label>
+        <select id="o-stencils">
+          <option value="auto">Light on dark paint (like the kit's example)</option>
+          <option value="original">Keep red and black</option>
+          <option value="light">Always light</option>
+        </select>
+      </section>
+      <section class="export">
+        <h2>Export</h2>
+        <button class="btn primary wide" id="export" type="button">Download livery ZIP</button>
+        <button class="btn wide" id="export-each" type="button">Download files one by one</button>
+        <button class="btn ghost wide" id="copy-json" type="button">Copy nvan-livery.json</button>
+        <ul class="files" id="files"></ul>
+        <p class="hint">In the A320, open <b>Systems → Liveries</b> and import the ZIP, or a folder with these files.</p>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<dialog id="viewer">
+  <div class="vhead">
+    <h3 id="v-title">Sheet</h3>
+    <button class="btn small" id="v-close" type="button">Close</button>
+  </div>
+  <div class="vbody">
+    <div class="vcanvas" id="v-wrap"><canvas id="v-canvas" width="900" height="900"></canvas></div>
+    <div class="vside">
+      <div class="seg wide" role="group" aria-label="Show">
+        <button type="button" data-show="after" class="on">Result</button>
+        <button type="button" data-show="before">As dropped</button>
+      </div>
+      <label class="check"><input type="checkbox" id="v-guides"> Show the kit's guides</label>
+      <label class="check"><input type="checkbox" id="v-zones" checked> Outline crossed keep-clear areas</label>
+      <label for="v-sheet">This picture is the</label>
+      <select id="v-sheet"></select>
+      <label for="v-orient">Orientation</label>
+      <select id="v-orient"></select>
+      <ul class="report" id="v-report"></ul>
+      <button class="btn wide" id="v-download" type="button">Download this PNG</button>
+      <p class="hint">Scroll to zoom, drag to move.</p>
+    </div>
+  </div>
+</dialog>
+
+<footer class="foot">
+  <p>Everything runs in your browser; files never leave this page. Livery Legend follows the <a href="https://github.com/nvan/a320-professional-paint-kit">NVAN A320 paint kit</a>: 4096 × 4096 RGB PNG sheets named <code>a320_fuselage</code>, <code>a320_tail</code>, <code>a320_wings</code>, <code>a320_engines_cfm</code>, <code>a320_engines_iae</code>, <code>a320_engines_leap</code>, plus <code>nvan-livery.json</code>. Sheets you leave out keep the NVAN look.</p>
+</footer>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

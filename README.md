@@ -1,146 +1,88 @@
 # Livery Legend
 
-A browser-only livery painter for Microsoft Flight Simulator 2020. Upload a zip of an aircraft
-package, design a livery with colour pickers and a live 3D preview, and download a new livery
-package to extract into your `Community` folder.
+Drop in livery artwork, get back a livery that imports cleanly into the **NVAN A320 Professional**
+(Systems → Liveries tab), built to the spec of NVAN's official
+[A320 Professional paint kit](https://github.com/nvan/a320-professional-paint-kit).
 
-**Live app:** https://madmonkeyfpv.github.io/Livery-Legend-App/
+Everything runs on your own computer in the browser. Your files are never uploaded.
 
-Everything runs locally in your browser. Your aircraft files are never uploaded anywhere.
+## What it makes
 
-> **Rights and usage.** You are responsible for the rights to any artwork you use. Do not
-> distribute or sell liveries that contain logos, trademarks or artwork you do not have rights
-> to. Livery Legend ships no logos and no operator presets; logos the AI finds online belong to
-> their owners.
+A folder or ZIP holding, at its root:
 
-## Using it
+| File | Contents |
+| --- | --- |
+| `a320_fuselage.png` | Fuselage, both sides and belly (areas 1–5) |
+| `a320_tail.png` | Fin, rudder and horizontal stabiliser (13–16) |
+| `a320_wings.png` | Wings, flaps, sharklets (6–12) |
+| `a320_engines_cfm.png` / `a320_engines_iae.png` / `a320_engines_leap.png` | The three engine options (17–19) |
+| `nvan-livery.json` | `name`, `registration`, `selcal`, and `"registrationPaint": "painted"` when the registration is in the artwork |
 
-0. **Describe a livery (optional).** Type a prompt such as *"create a retro looking 1960s livery
-   for this aircraft"*, or name a real operator and era. An AI (Claude, with web search) researches
-   it and fills in every design setting, finds logo images and loads them as logo layers. Only
-   the prompt text and the aircraft name are sent; you can do this before or after uploading.
-   Everything it sets stays editable.
-1. **Upload** a `.zip` of the aircraft package: its `SimObjects` folder plus `manifest.json` and
-   `layout.json`. The zip may wrap everything in the package folder or not. Multi-GB zips are
-   fine: only the zip directory is read up front and individual files are inflated on demand.
-2. **Choose the aircraft** (folders under `SimObjects/Airplanes/*`; existing liveries with
-   `[VARIATION] base_container` are skipped) and load its model.
-3. **Design**: fuselage and belly, cheatlines, a fuselage swoosh that can continue up the fin,
-   tail-fin designs, engine cowlings and pylons, wing upper/lower surfaces, wingtips (one colour
-   or two-tone), titles and registration. The two preview views (front-left, rear-right) update
-   live; drag to orbit, scroll to zoom, double-click to reset.
-4. **Export** a zip and extract it into `Community`. It contains only a new package; nothing
-   from the original aircraft is modified or copied.
+Every sheet is a 4096 × 4096 8-bit RGB PNG laid out exactly like the kit's templates. Sheets you
+leave out keep NVAN's own look, so a livery can be as small as one fuselage sheet and the JSON.
 
-### Exported package
+## What it repairs
 
-```
-<creator>-livery-<aircraft>-<livery>/
-  manifest.json            dependency on the base package; "liverycreator_build": {"demo": true}
-  layout.json              every file except itself and manifest.json (path, size, FILETIME date)
-  SimObjects/Airplanes/<BaseFolder>_<livery>/
-    aircraft.cfg           [VERSION], [VARIATION] base_container="..\<BaseFolder>", [FLTSIM.0]
-    texture.<livery>/
-      <same names as the base albedo sheets>.DDS   single-level BC1 (DXT1), no mips
-      <file>.DDS.json      {"Version":2,"SourceFileDate":…,"Flags":["FL_BITMAP_COMPRESSION"]}
-      <file>.DDS.FLAGS     _DEFAULT=+NOMIPMAP
-      texture.cfg          fallbacks: base texture folder, then the base texture.cfg chain
-      thumbnail.JPG        1624×584
-      thumbnail_small.JPG  600×216
-```
+Drop PNG, PSD/PSB, KRA, ORA, TGA, DDS, JPEG, WebP or BMP files, a whole folder, or a ZIP
+(several liveries at once is fine). For each picture Livery Legend:
 
-`panel` and `sound` are omitted so they inherit from the base aircraft. The dependency name is
-the base package's folder name (taken from the zip's wrapping folder, editable in the export
-form), falling back to the base manifest's title.
+- **Works out which sheet it is** from its content, not its name, and turns it back if it was
+  exported flipped, mirrored or rotated. File names help only when the content is unclear.
+- **Scales** any other size to 4096², relaying the kit's crisp details after enlarging.
+- **Flattens Photoshop, Krita and OpenRaster files itself**, hiding the `GUIDES` group, so a PSD
+  saved straight from the template works.
+- **Takes out guides that were left visible** in a flattened export (labels, outlines, the red
+  and grey keep-clear tint, shading), by un-compositing each layer and repainting under solid parts.
+- **Puts the DETAILS layer back on top** when it was hidden or painted over.
+- **Fills see-through areas** with the template's white aircraft.
+- **Turns red and black stencil markings light on dark paint**, the way NVAN's own example does
+  (can be switched off).
+- **Checks the rules of the kit**: logos and lettering crossing red keep-clear areas, a
+  registration painted on, sheets with nothing painted, SELCAL letters (A–S without I, N, O; four
+  different; each pair in alphabetical order) and the registration format.
 
-### Demo build
+It also draws a side view of the aircraft from your sheets, on either side and with any engine,
+and shows each sheet before and after with the kit's guides on top.
 
-This build is a demo: a semi-transparent diagonal "DEMO" watermark is baked into every exported
-texture, the thumbnails and the preview as the final, non-optional render stage. Paid unlock is
-not implemented yet.
+What it cannot do: convert a livery painted for another aircraft model's UV layout. Paint those
+on the kit's templates first.
 
-## How it works
+## Running it
 
-* **Discovery** (`src/msfs`): `aircraft.cfg` → `model.cfg` → exterior XML → `<LOD ModelFile>` and
-  `<MergeModel>` glTFs (relative paths, often into sibling aircraft folders), `texture.cfg`
-  fallback chains, and `ANIM_NAME`/`ANIM_DEFAULT` pairs (following `<IncludeBase RelativeFile>`).
-* **glTF** (`src/gltf`): handles Asobo "optimized" files: half-float UVs in SHORT accessors,
-  byte normals divided by 127, shared index/vertex buffers sliced per primitive with
-  `extras.ASOBO_primitive` (`StartIndex`, `PrimitiveCount`, `BaseVertexIndex`), absolute image
-  URIs, `MSFT_texture_dds`, invisible/decal materials, hidden LOD/blurred/light/GSE nodes,
-  mesh nodes outside the scene, merged parts placed on renamed anchors, skins whose vertex space
-  is ambiguous, and the default animation pose (frames at 30 fps).
-* **Projection painting** (`src/paint`): the model's triangles are rasterised in UV space so
-  every texel knows its side-view position (L nose→tail, Y keel→crown with the fin above 1,
-  lateral distance, facing). The design is drawn once in a straightened side view and sampled
-  per texel, so stripes line up across sheet seams, tapers and onto the fin. Wings are painted
-  by facing outboard of the fuselage; engines and pylons by mesh node. Texels shared with parts
-  more than 0.9 fuselage heights from the centreline are left unpainted on fuselage/fin sheets.
-  The paint layer is multiplied over the base sheet once, preserving baked panel lines and AO.
-* **DDS** (`src/dds`): decodes BC1/BC2/BC3 and 32-bit (BC7 falls back to grey), picking a mip
-  or downsampling while decoding; encodes single-level BC1 in TypeScript.
-
-### AI proxy (`worker/`)
-
-The static site can't hold an API key, so AI requests go through a small Cloudflare Worker:
-
-* `POST /design` calls `claude-opus-5-5` with the web search and web fetch tools and a strict
-  `submit_livery` tool whose schema is `src/ai/schema.ts`; the app validates and clamps the result
-  (`src/ai/apply.ts`) before applying it. Server-side refusal fallbacks are enabled
-  (`fallbacks: "default"`).
-* `GET /image?url=` fetches a logo image (public http(s) hosts only, images only, up to 8 MB) so the
-  browser can paint it. The app removes plain white backgrounds and trims the image.
-
-Deploy it once:
+The app is plain HTML and JavaScript modules in [`app/`](app) with no build step. It needs the
+kit-derived assets in `app/kit/`, which are generated from the official paint kit and not kept in
+this repository:
 
 ```sh
-cd worker
-npm install
-npx wrangler secret put ANTHROPIC_API_KEY   # your Claude API key
-# edit ALLOWED_ORIGINS in wrangler.toml if your Pages origin differs
-npx wrangler deploy
+git clone https://github.com/nvan/a320-professional-paint-kit .kit/a320-professional-paint-kit
+python3 -m pip install psd-tools numpy pillow scipy
+npm run kit      # builds app/kit (about two minutes)
+npm run serve    # then open http://localhost:8765
 ```
 
-Then set the repository variable **AI_ENDPOINT** (Settings → Secrets and variables → Actions →
-Variables) to the worker URL and re-run the Pages workflow. Without it, the AI box is hidden.
-Requests are limited per IP (5 a minute, `wrangler.toml`) and only accepted from
-`ALLOWED_ORIGINS`; each generation costs Claude API usage on your account.
+It is also published as a Claude artifact. A Windows app will wrap the same page.
 
-### Aircraft profiles
-
-Detection is automatic. For refinements, load a JSON profile before loading the model (the
-"Download a profile template" link gives you a starting point with the detected sheet classes):
-
-```json
-{
-  "name": "My aircraft type",
-  "match": { "folder": "^MyAircraftFolder$" },
-  "anchors": { "merged_root_node": "base_anchor_node" },
-  "animDefaults": { "gear_anim_name": 0 },
-  "nodeClasses": { "pylon": "pylon", "nacelle|cowl": "engine" },
-  "sheetClasses": { "MY_FUSELAGE_ALBD.PNG.DDS": "fuselage", "MY_DECALS_ALBD.PNG.DDS": "skip" },
-  "registration": { "L": 0.72, "Y": 0.79, "height": 0.11 },
-  "titles": { "L": 0.3, "Y": 0.79, "height": 0.15 },
-  "windowLineY": 0.6
-}
-```
-
-Classes: `fuselage`, `fin`, `wing`, `wingtip`, `engine`, `pylon`, `gear`, `noseDoor`, `other`
-(plus `skip` for sheets). A built-in profile for the Fenix A320 (IAE) is in
-`src/profiles/fenix-a320.json`.
-
-## Development
+## Tests
 
 ```sh
-npm install
-npm run dev       # local dev server
-npm test          # Vitest: parsers, glTF slicing/skinning, DDS round-trip, package writer, painting, AI validation
-# AI locally: run `npx wrangler dev` in worker/ (ANTHROPIC_API_KEY in worker/.dev.vars,
-# ALLOWED_ORIGINS including http://localhost:5173), then:
-VITE_AI_ENDPOINT=http://localhost:8787 npm run dev
-npm run build     # type-check and build to dist/
+npm test
 ```
 
-Deployment: `.github/workflows/deploy.yml` tests, builds and deploys `dist/` to GitHub Pages on
-every push to `main`. In the repository settings, set **Pages → Build and deployment → Source**
-to **GitHub Actions** once.
+Unit tests (PNG, ZIP, TGA, metadata rules, orientation, names) always run. The conversion tests run
+NVAN's example livery through the app with the usual export mistakes made on purpose (guides left
+on, flipped and renamed, half size, transparent paint layer, the PSD template itself) and check the
+result against the original. They need `app/kit` and the kit checkout (`KIT_DIR` to override its
+path) and skip otherwise.
+
+## Layout
+
+| Path | |
+| --- | --- |
+| `app/index.html`, `app/styles.css`, `app/js/app.js` | Interface |
+| `app/js/worker.js` | Background work: reading drops, grouping liveries, converting, exporting |
+| `app/js/convert.js` | Sheet identification and repairs |
+| `app/js/kit.js` | Sheet layouts, areas and the kit assets |
+| `app/js/png.js`, `zip.js`, `psd.js`, `dds.js`, `decode.js` | File formats, written from scratch |
+| `app/js/meta.js` | `nvan-livery.json` reading, checks and writing |
+| `app/js/profile.js` | Side view |
+| `tools/build_kit_assets.py` | Derives `app/kit` from the kit's PSD templates |
