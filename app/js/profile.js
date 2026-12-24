@@ -1,24 +1,70 @@
-// Draws an approximate side view of the A320 from the sheets: the fuselage strips wrapped round
-// the fuselage, the fin, the engine nacelle and the pylon. Positions in metres along the aircraft.
+// Draws a side view of the A320 from the livery's sheets. The fuselage strips are wrapped round
+// an A320 silhouette, the fin, sharklet and nacelle carry their own sheets' artwork, and the parts
+// the 3D model adds itself (windows, belly fairing, gear, exhausts) are drawn in.
+// Lengths are in metres: x aft from the nose tip, z up from the fuselage's keel line.
 
-const LEN = 37.57;          // fuselage length
-const FH = 4.14;            // fuselage height
-const FIN_H = 5.9;          // fin height above the fuselage
+import { pushPull, connectedComponents } from './convert.js';
+
 const KIT = 4096;
+const LEN = 37.57;                 // fuselage length
+const FIN_H = 5.9;                 // fin height above its root
+const FIN_ROOT_Z = 3.98;           // the fin's root line on the tail
+const GROUND = -2.0;               // the ground, below the keel
 
-import { pushPull } from './convert.js';
+// ------------------------------------------------------------------ outline
 
-// fuselage outline, in fractions of the length (x) and of the height from the top (y)
-function topLine(x) {
-  if (x < 0.105) { const t = (0.105 - x) / 0.105; return 0.56 - 0.56 * Math.sqrt(Math.max(0, 1 - t * t)); }
-  if (x > 0.82) return Math.pow((x - 0.82) / 0.18, 1.7) * 0.36;
-  return 0;
+// monotone cubic through points [[x, z], ...]
+function curve(pts) {
+  const n = pts.length, xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const d = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (!d[i]) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  return (x) => {
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[n - 1]) return ys[n - 1];
+    let i = 0;
+    while (x > xs[i + 1]) i++;
+    const hx = xs[i + 1] - xs[i], t = (x - xs[i]) / hx, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * hx * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * hx * m[i + 1];
+  };
 }
-function bottomLine(x) {
-  if (x < 0.12) { const t = (0.12 - x) / 0.12; return 0.56 + 0.44 * Math.sqrt(Math.max(0, 1 - t * t)); }
-  if (x > 0.68) return 1 - Math.pow((x - 0.68) / 0.32, 1.35) * 0.42;
-  return 1;
-}
+
+// crown and keel: a drooped nose, a level crown that runs on under the fin, and the A320's
+// swept-up tail cone ending in the APU exhaust
+const TOP = curve([[0, 1.55], [0.3, 2.1], [0.7, 2.55], [1.2, 2.93], [1.9, 3.3], [2.7, 3.62], [3.5, 3.88], [4.4, 4.05],
+  [5.5, 4.13], [6.6, 4.14], [28, 4.14], [31, 4.11], [34, 4.03], [35.8, 3.93], [36.8, 3.76], [37.57, 3.46]]);
+const BOT = curve([[0, 1.55], [0.3, 1.04], [0.7, 0.68], [1.3, 0.36], [2.3, 0.13], [3.5, 0.02], [4.6, 0], [22.3, 0],
+  [24.3, 0.14], [26.5, 0.5], [29, 1.05], [31.5, 1.65], [34, 2.27], [36, 2.78], [37.57, 3.08]]);
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// the belly fairing bulges below the keel around the wing box
+const FAIRING = (x) => 0.36 * smooth(10.2, 13.2, x) * (1 - smooth(19.8, 22.8, x));
+
+// wing: low, swept, with dihedral; y is the distance out from the fuselage centreline
+const WING = {
+  y0: 1.98, y1: 17.05,
+  le: (y) => 12.4 + (y - 1.98) * 0.521,
+  te: (y) => (y < 6.4 ? 18.9 : 18.9 + (y - 6.4) * 0.268),
+  zc: (y) => 0.42 + (y - 1.98) * 0.089,
+  th: (y, c) => c * (0.152 - 0.045 * (y - 1.98) / 15.07),
+};
+
+const ENGINES = {
+  a320_engines_cfm: { front: 10.15, len: 3.55, r: 1.08, cy: -0.42, lipTo: 0.8, core: { len: 0.8, r0: 0.56, r1: 0.4 }, plug: 0.5 },
+  a320_engines_iae: { front: 9.75, len: 4.95, r: 1.05, cy: -0.42, lipTo: 0.6, core: null, plug: 0.38 },
+  a320_engines_leap: { front: 9.7, len: 3.95, r: 1.2, cy: -0.38, lipTo: 0.78, core: { len: 0.95, r0: 0.62, r1: 0.44 }, plug: 0.55 },
+};
+const CANOES = [3.3, 8.9, 12.3];  // flap track fairings, out from the centreline
+const ENGINE_Y = 5.75;             // engine and pylon, out from the centreline
+const MAIN_GEAR = { x: 17.7, y: 3.8, r: 0.585 };
+const NOSE_GEAR = { x: 5.05, r: 0.38 };
+
+// ------------------------------------------------------------------ the sheets
 
 function pixelsOf(img, w, h, nearest = false) {
   const c = document.createElement('canvas');
@@ -29,9 +75,9 @@ function pixelsOf(img, w, h, nearest = false) {
   return { w, h, d: ctx.getImageData(0, 0, w, h).data };
 }
 
-// The sheet as the side view needs it: areas the 3D model hides (under the wing root fairing,
-// the stabiliser, the pylon) and unused areas are filled from the paint around them, so they
-// don't show as template grey; unused areas can be made see-through (for the fin's edges).
+// A sheet as the side view needs it: areas the model hides and unused areas are filled from the
+// paint around them; unused areas can be made see-through (for outlines taken from the sheet).
+// The zone codes stay with it (P.z) for the parts that need them.
 const surfaces = new WeakMap();
 function surfaceOf(img, zones, size, clearUnused) {
   let byKey = surfaces.get(img);
@@ -39,6 +85,7 @@ function surfaceOf(img, zones, size, clearUnused) {
   const key = size + (zones ? 'z' : '') + (clearUnused ? 'c' : '');
   if (byKey.has(key)) return byKey.get(key);
   const P = pixelsOf(img, size, size);
+  P.size = size;
   if (zones) {
     const Z = pixelsOf(zones, size, size, true).d;
     const n = size * size, col = new Float32Array(n * 3), wt = new Float32Array(n);
@@ -61,188 +108,427 @@ function surfaceOf(img, zones, size, clearUnused) {
 }
 
 // mean paint colour of a kit rectangle (paint and keep-clear zones only)
-function meanPaint(P, zones, rect, size) {
-  const Z = zones ? pixelsOf(zones, size, size, true).d : null;
-  const k = size / KIT;
+function meanPaint(P, rect) {
+  const k = P.size / KIT;
   let r = 0, g = 0, b = 0, n = 0;
   for (let y = Math.floor(rect.y * k); y < (rect.y + rect.h) * k; y++) for (let x = Math.floor(rect.x * k); x < (rect.x + rect.w) * k; x++) {
-    const i = (y * size + x) * 4;
-    if (Z && ((Z[i] & 3) === 0 || (Z[i] & 3) === 3)) continue;
+    const i = (y * P.size + x) * 4;
+    if (P.z) { const z = P.z[i] & 3; if (z === 0 || z === 3) continue; }
     r += P.d[i]; g += P.d[i + 1]; b += P.d[i + 2]; n++;
   }
-  return n ? [r / n, g / n, b / n] : [200, 204, 208];
+  return n ? [r / n, g / n, b / n] : [214, 218, 222];
+}
+
+// bilinear sample into out[0..3]
+function sample(P, x, y, out) {
+  const S = P.size;
+  x = Math.min(S - 1.001, Math.max(0, x - 0.5)); y = Math.min(S - 1.001, Math.max(0, y - 0.5));
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
+  const i = (y0 * S + x0) * 4, j = i + S * 4, d = P.d;
+  for (let c = 0; c < 4; c++) {
+    const a = d[i + c] + (d[i + 4 + c] - d[i + c]) * fx, b = d[j + c] + (d[j + 4 + c] - d[j + c]) * fx;
+    out[c] = a + (b - a) * fy;
+  }
+  return out;
+}
+
+// The cabin windows are geometry on the model, not paint: the kit marks each one with a keep-clear
+// shape. This finds them in their row and draws a glass mask on the fuselage sheet's layout.
+const glassMasks = new WeakMap();
+function glassMask(zones, S) {
+  if (glassMasks.has(zones)) return glassMasks.get(zones);
+  const Z = pixelsOf(zones, S, S, true).d;
+  const f = S / 2048, strip = S * 921.6 / KIT;
+  const keep = new Uint8Array(S * S);
+  for (let i = 0; i < S * S; i++) keep[i] = (Z[i * 4] & 3) === 2 ? 1 : 0;
+  const mask = new Float32Array(S * S);
+  for (const c of connectedComponents(keep, S)) {
+    const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1, a = c.pixels.length;
+    const cx = (c.x0 + c.x1 + 1) / 2, cy = (c.y0 + c.y1 + 1) / 2;
+    const s = Math.floor(cy / strip), v = (cy - s * strip) / strip;
+    if (s > 3) continue;
+    const cabin = a > 480 * f * f && a < 820 * f * f && w > 22 * f && w < 38 * f && h > 20 * f && h < 31 * f && v < 0.5;
+    if (cabin) {
+      // a rounded window inside its keep-clear halo
+      const rx = w * 0.3, ry = h * 0.37;
+      for (let y = Math.floor(cy - ry - 1); y <= cy + ry + 1; y++) for (let x = Math.floor(cx - rx - 1); x <= cx + rx + 1; x++) {
+        const dx = Math.abs(x + 0.5 - cx) / rx, dy = Math.abs(y + 0.5 - cy) / ry;
+        const e = Math.pow(dx, 2.6) + Math.pow(dy, 2.6);
+        if (e < 1.25) mask[y * S + x] = Math.max(mask[y * S + x], Math.min(1, (1.25 - e) * 4));
+      }
+    }
+  }
+  glassMasks.set(zones, mask);
+  return mask;
+}
+
+function maskAt(mask, S, x, y) {
+  x = Math.min(S - 1.001, Math.max(0, x - 0.5)); y = Math.min(S - 1.001, Math.max(0, y - 0.5));
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * S + x0;
+  const a = mask[i] + (mask[i + 1] - mask[i]) * fx, b = mask[i + S] + (mask[i + S + 1] - mask[i + S]) * fx;
+  return a + (b - a) * fy;
+}
+
+// ------------------------------------------------------------------ drawing
+
+const rgb = (c, k = 1, add = 0) => `rgb(${Math.round(Math.min(255, c[0] * k + add))},${Math.round(Math.min(255, c[1] * k + add))},${Math.round(Math.min(255, c[2] * k + add))})`;
+
+// light on a round body: theta is the angle of the surface normal from straight up (0 .. PI)
+function lighting(theta) {
+  const sn = Math.sin(theta), cs = Math.cos(theta);
+  const diff = Math.max(0, 0.53 * sn + 0.85 * cs);
+  const spec = Math.pow(Math.max(0, 0.874 * sn + 0.486 * cs), 36);
+  return { shade: 0.56 + 0.5 * diff - (theta > 2.4 ? (theta - 2.4) * 0.12 : 0), spec };
 }
 
 /**
- * canvas: target; images: { a320_fuselage, a320_tail, a320_engines_* } (HTMLImageElement or ImageBitmap,
- * square, any size); side: 'left' | 'right'; engine: sheet id.
+ * canvas: target; images: { a320_fuselage, a320_tail, a320_wings, a320_engines_* } (images or bitmaps,
+ * square, any size); zones: the same keys, the kit's zone maps; side: 'left' | 'right'; engine: sheet id.
  */
 export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engines_cfm', dark = false, zones = {} } = {}) {
   const W = canvas.width, H = canvas.height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, W, H);
-  const margin = W * 0.04;
-  const s = (W - 2 * margin) / LEN;                 // px per metre
-  const fuseTop = H * 0.06 + FIN_H * s;             // y of the fuselage top line
-  const fh = FH * s;
   const flip = side === 'right';
-  const X = (m) => (flip ? W - margin - m * s : margin + m * s); // metres from the nose -> px
+  const top = FIN_ROOT_Z + FIN_H;
+  const s = Math.min((W * 0.94) / LEN, (H - 30) / (top - GROUND));   // px per metre
+  const margin = (W - LEN * s) / 2;
+  const groundY = H - 12;
+  const X = (m) => (flip ? W - margin - m * s : margin + m * s);
+  const Y = (z) => groundY - (z - GROUND) * s;
+  const M = (px) => (flip ? W - margin - px : px - margin) / s;        // px -> metres from the nose
 
-  // ground shadow
+  // one layer of pixels, composited over what is drawn so far
+  const layer = (paint) => {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const lc = c.getContext('2d');
+    const img = lc.createImageData(W, H);
+    const o = img.data;
+    const put = (x, y, r, g, b, a = 255) => {
+      if (x < 0 || y < 0 || x >= W || y >= H || a <= 0) return;
+      const i = (y * W + x) * 4, t = a / 255, keep = 1 - t;
+      o[i] = r * t + o[i] * keep; o[i + 1] = g * t + o[i + 1] * keep; o[i + 2] = b * t + o[i + 2] * keep;
+      o[i + 3] = Math.min(255, a + o[i + 3] * keep);
+    };
+    paint(put);
+    lc.putImageData(img, 0, 0);
+    ctx.drawImage(c, 0, 0);
+  };
+  const poly = (pts, fill) => {
+    ctx.beginPath();
+    pts.forEach(([x, z], i) => (i ? ctx.lineTo(X(x), Y(z)) : ctx.moveTo(X(x), Y(z))));
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+  const vgrad = (z0, z1, stops) => {
+    const g = ctx.createLinearGradient(0, Y(z0), 0, Y(z1));
+    stops.forEach(([o, c]) => g.addColorStop(o, c));
+    return g;
+  };
+
+  const tmp = [0, 0, 0, 0];
+  const fus = images.a320_fuselage && surfaceOf(images.a320_fuselage, zones.a320_fuselage, 2048, false);
+  const tail = images.a320_tail && surfaceOf(images.a320_tail, zones.a320_tail, 1024, true);
+  const wings = images.a320_wings && surfaceOf(images.a320_wings, zones.a320_wings, 1024, true);
+  const eng = images[engine] && surfaceOf(images[engine], zones[engine], 1024, false);
+  const E = ENGINES[engine] || ENGINES.a320_engines_cfm;
+
+  const belly = fus && fus.z ? meanPaint(fus, { x: 0, y: 3686, w: 2460, h: 410 }) : [205, 210, 214];
+  const htp = tail && tail.z ? meanPaint(tail, { x: 920, y: 2080, w: 2240, h: 1000 }) : [236, 238, 240];
+  const wingCol = wings && wings.z ? meanPaint(wings, flip ? { x: 2048, y: 1150, w: 2048, h: 1200 } : { x: 0, y: 1150, w: 2048, h: 1200 }) : [226, 229, 232];
+  const pylonCol = eng && eng.z ? meanPaint(eng, { x: 220, y: 3160, w: 1520, h: 400 }) : [214, 218, 222];
+
+  // ---- ground shadow
   ctx.save();
-  ctx.fillStyle = dark ? 'rgba(0,0,0,.35)' : 'rgba(10,40,45,.16)';
+  ctx.filter = `blur(${Math.max(2, s * 0.25)}px)`;
+  ctx.fillStyle = dark ? 'rgba(0,0,0,.42)' : 'rgba(6,34,38,.28)';
   ctx.beginPath();
-  ctx.ellipse(W / 2, fuseTop + fh + 2.6 * s, LEN * s * 0.46, 0.35 * s, 0, 0, Math.PI * 2);
+  ctx.ellipse(X(LEN * 0.5), Y(GROUND) - 1, LEN * s * 0.47, 0.22 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(X(15.5), Y(GROUND) - 1, 8 * s, 0.32 * s, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  const out = ctx.getImageData(0, 0, W, H);
-  const o = out.data;
-  const put = (x, y, r, g, b, a = 255) => {
-    if (x < 0 || y < 0 || x >= W || y >= H) return;
-    const i = (y * W + x) * 4;
-    const t = a / 255;
-    o[i] = r * t + o[i] * (1 - t); o[i + 1] = g * t + o[i + 1] * (1 - t); o[i + 2] = b * t + o[i + 2] * (1 - t); o[i + 3] = Math.max(o[i + 3], a);
-  };
-
-  // ---- fin (behind the fuselage)
-  const tail = images.a320_tail;
-  if (tail) {
-    const T = surfaceOf(tail, zones.a320_tail, 1024, true);
-    const k = 1024 / KIT;
-    const mpp = FIN_H / (1895 - 442);               // metres per kit pixel on the fin
-    const rootTE = 36.05;                            // metres from the nose
-    const x0m = rootTE + (59 - 1786) * mpp, x1m = rootTE + (2047 - 1786) * mpp;
-    const px0 = Math.floor(Math.min(X(x0m), X(x1m))), px1 = Math.ceil(Math.max(X(x0m), X(x1m)));
-    const rootY = fuseTop + topLine(0.9) * fh + 0.08 * fh;
-    const top = rootY - FIN_H * s;
-    for (let py = Math.floor(top); py < rootY; py++) {
-      const ky = 442 + ((py - top) / (rootY - top)) * (1895 - 442);
-      for (let px = px0; px <= px1; px++) {
-        const m = flip ? (W - margin - px) / s : (px - margin) / s;
-        let kx = 1786 + (m - rootTE) / mpp;          // left-fin kit x
+  // ---- fin (behind the fuselage): the tail sheet's fin, root on the tail's crown line
+  if (tail) layer((put) => {
+    const k = tail.size / KIT, mpp = FIN_H / (1895 - 442), rootTE = 36.05;
+    const xA = rootTE + (59 - 1786) * mpp, xB = rootTE + (2047 - 1786) * mpp;
+    const p0 = Math.floor(Math.min(X(xA), X(xB))), p1 = Math.ceil(Math.max(X(xA), X(xB)));
+    for (let py = Math.floor(Y(top)); py < Y(FIN_ROOT_Z - 0.6); py++) {
+      const z = (groundY - py - 0.5) / s + GROUND;
+      const ky = 1895 - (z - FIN_ROOT_Z) / mpp;
+      if (ky < 400 || ky > 2080) continue;
+      const shade = 0.9 + 0.1 * Math.min(1, (z - FIN_ROOT_Z) / FIN_H);
+      for (let px = p0; px <= p1; px++) {
+        let kx = 1786 + (M(px + 0.5) - rootTE) / mpp;
         if (kx < 0 || kx >= 2048) continue;
-        if (flip) kx = 4095 - kx;                    // the right fin is the mirror image
-        const i = (Math.floor(ky * k) * 1024 + Math.floor(kx * k)) * 4;
-        const r = T.d[i], g = T.d[i + 1], b = T.d[i + 2];
-        if (!zones.a320_tail && Math.abs(r - 206) < 4 && Math.abs(g - 211) < 4 && Math.abs(b - 217) < 4) continue; // not used
-        if (T.d[i + 3] < 128) continue;
-        const shade = 0.93 + 0.07 * (1 - (py - top) / (rootY - top));
-        put(px, py, r * shade, g * shade, b * shade);
+        if (flip) kx = 4095 - kx;               // the right fin is the mirror image
+        sample(tail, kx * k, ky * k, tmp);
+        if (tmp[3] < 8) continue;
+        put(px, py, tmp[0] * shade, tmp[1] * shade, tmp[2] * shade, tmp[3]);
       }
     }
-  }
+  });
 
-  // colour of the horizontal stabiliser (top surface, from the tail sheet)
-  const htp = tail ? meanPaint(surfaceOf(tail, null, 1024, false), zones.a320_tail, { x: 920, y: 2080, w: 2240, h: 1000 }, 1024) : [236, 238, 240];
-  // where the stabiliser root meets the fuselage (kit px, left rear strip and right rear strip)
-  const ROOTS = [[2872, 1220, 3700, 1512], [388, 3072, 1220, 3352]];
-
-  // ---- fuselage
-  const fus = images.a320_fuselage;
+  // ---- fuselage, belly fairing, windows and the tailplane's root
+  const ROOTS = [[2872, 1220, 3700, 1512], [388, 3072, 1220, 3352]]; // stabiliser root on the left and right rear strips
   if (fus) {
-    const F = surfaceOf(fus, zones.a320_fuselage, 2048, false);
-    const k = 2048 / KIT;
-    const stripH = 921.6;
-    for (let px = Math.floor(X(0)), end = Math.ceil(X(LEN)); flip ? px >= end : px <= end; flip ? px-- : px++) {
-      const m = flip ? (W - margin - px) / s : (px - margin) / s;
-      const u = m / LEN;
-      if (u < 0 || u > 1) continue;
-      const yt = fuseTop + topLine(u) * fh, yb = fuseTop + bottomLine(u) * fh;
-      // which strip: left side 1 (front) + 2 (rear), nose at the left; right side 3 + 4, nose at the right
-      let sx, sy0;
-      if (!flip) { if (u < 0.5) { sx = u * 2 * KIT; sy0 = 0; } else { sx = (u - 0.5) * 2 * KIT; sy0 = stripH; } }
-      else { if (u < 0.5) { sx = KIT - u * 2 * KIT; sy0 = 2 * stripH; } else { sx = KIT - (u - 0.5) * 2 * KIT; sy0 = 3 * stripH; } }
-      sx = Math.min(KIT - 1, Math.max(0, sx));
-      for (let py = Math.floor(yt); py <= Math.ceil(yb); py++) {
-        const t = Math.min(1, Math.max(0, (py + 0.5 - yt) / (yb - yt)));
-        const v = Math.acos(1 - 2 * t) / Math.PI;    // crown 0 .. keel 1, as seen from the side
-        const ky = sy0 + v * (stripH - 1);
-        const i = (Math.floor(ky * k) * 2048 + Math.floor(sx * k)) * 4;
-        const light = 0.74 + 0.26 * Math.sin(Math.PI * Math.min(1, v * 1.15)) + (v < 0.3 ? 0.04 : 0);
-        let a = 255;
-        if (py < yt) a = 255 * (1 - (yt - py));
-        if (py > yb) a = 255 * (1 - (py - yb));
-        if (a <= 0) continue;
-        if (F.z && (F.z[i] & 3) >= 2 && ROOTS.some(([x0, y0, x1, y1]) => sx >= x0 && sx <= x1 && ky >= y0 && ky <= y1)) {
-          // the stabiliser root covers this from the side
-          const sh = v < 0.48 ? 1.02 : 0.86;
-          put(px, py, Math.min(255, htp[0] * sh), Math.min(255, htp[1] * sh), Math.min(255, htp[2] * sh), a);
-          continue;
+    const S = fus.size, k = S / KIT, strip = 921.6;
+    const glass = zones.a320_fuselage ? glassMask(zones.a320_fuselage, S) : null;
+    layer((put) => {
+      const x0 = Math.floor(Math.min(X(0), X(LEN))), x1 = Math.ceil(Math.max(X(0), X(LEN)));
+      for (let px = x0; px <= x1; px++) {
+        const m = M(px + 0.5);
+        if (m < 0 || m > LEN) continue;
+        const u = m / LEN;
+        const yt = Y(TOP(m)), yb = Y(BOT(m)), ybb = Y(BOT(m) - FAIRING(m));
+        // which strip: left 1 (front) and 2 (rear), nose at the left; right 3 and 4, nose at the right
+        let sx, sy0;
+        if (!flip) { if (u < 0.5) { sx = u * 2 * KIT; sy0 = 0; } else { sx = (u - 0.5) * 2 * KIT; sy0 = strip; } }
+        else { if (u < 0.5) { sx = KIT - u * 2 * KIT; sy0 = 2 * strip; } else { sx = KIT - (u - 0.5) * 2 * KIT; sy0 = 3 * strip; } }
+        sx = Math.min(KIT - 1, Math.max(0, sx));
+        // texture footprint of one screen pixel along the fuselage, for a little supersampling
+        const du = (2 * KIT / LEN) / s * k * 0.25;
+        for (let py = Math.floor(yt); py <= Math.ceil(ybb); py++) {
+          let a = 255;
+          if (py < yt) a = 255 * (1 - (yt - py));
+          if (py + 1 > ybb) a = Math.min(a, 255 * (ybb - py));
+          if (a <= 0) continue;
+          let r, g, b, theta;
+          if (py + 0.5 <= yb) {
+            const t = Math.min(1, Math.max(0, (py + 0.5 - yt) / (yb - yt)));
+            const v = Math.acos(1 - 2 * t) / Math.PI;    // crown 0 .. keel 1, as seen from the side
+            theta = Math.PI * v;
+            const ky = sy0 + v * (strip - 1);
+            const tx = sx * k, ty = ky * k;
+            const zc = fus.z ? fus.z[((ty | 0) * S + (tx | 0)) * 4] & 3 : 1;
+            const root = ROOTS.some(([ax, ay, bx, by]) => sx >= ax && sx <= bx && ky >= ay && ky <= by);
+            if (root && zc >= 2) {
+              // the tailplane's root covers this
+              const L = lighting(theta < 1.6 ? 0.6 : 2.2);
+              const c = htp.map((q) => q * L.shade);
+              put(px, py, c[0], c[1], c[2], a);
+              continue;
+            }
+            if (zc === 3 || zc === 0) {
+              // hidden by the wing-root fairing on the model: the fairing shows here
+              [r, g, b] = belly;
+            } else {
+              r = g = b = 0;
+              for (const o of [-1.5, -0.5, 0.5, 1.5]) { sample(fus, tx + o * du, ty, tmp); r += tmp[0]; g += tmp[1]; b += tmp[2]; }
+              r /= 4; g /= 4; b /= 4;
+            }
+            const gl = glass ? maskAt(glass, S, tx, ty) : 0;
+            const L = lighting(theta);
+            r = r * L.shade + 255 * L.spec * 0.3; g = g * L.shade + 255 * L.spec * 0.3; b = b * L.shade + 255 * L.spec * 0.3;
+            if (gl > 0) {
+              const gr = 26 + 30 * L.spec + 10 * (1 - v), gg = 33 + 34 * L.spec + 12 * (1 - v), gb = 42 + 40 * L.spec + 14 * (1 - v);
+              r += (gr - r) * gl; g += (gg - g) * gl; b += (gb - b) * gl;
+            }
+          } else {
+            // the fairing's bulge below the keel
+            theta = Math.PI * (0.9 + 0.1 * Math.min(1, (py + 0.5 - yb) / Math.max(1, ybb - yb)));
+            const L = lighting(theta);
+            [r, g, b] = belly.map((q) => q * L.shade);
+          }
+          put(px, py, Math.min(255, r), Math.min(255, g), Math.min(255, b), a);
         }
-        put(px, py, Math.min(255, F.d[i] * light), Math.min(255, F.d[i + 1] * light), Math.min(255, F.d[i + 2] * light), a);
       }
-    }
+      // the near tailplane, seen edge-on, running on from its root
+      const rootLE = 33.2, tipTE = 37.45;
+      for (let m = rootLE; m <= tipTE; m += 0.5 / s) {
+        const zt = TOP(m), zb = BOT(m);
+        const zc = zb + 0.53 * (zt - zb) + (m - rootLE) * 0.1;
+        const span = Math.min(1, (m - rootLE) / (tipTE - rootLE));
+        const th = (0.34 - 0.24 * span) * (m < rootLE + 0.6 ? (m - rootLE) / 0.6 : 1);
+        const px = Math.round(X(m));
+        for (let py = Math.floor(Y(zc + th * 0.55)); py <= Math.ceil(Y(zc - th * 0.45)); py++) {
+          const above = (groundY - py) / s + GROUND > zc;
+          const sh = above ? 1.04 : 0.8;
+          put(px, py, Math.min(255, htp[0] * sh), Math.min(255, htp[1] * sh), Math.min(255, htp[2] * sh));
+        }
+      }
+    });
   }
 
-  // ---- horizontal stabiliser, seen edge-on (covers the stabiliser root drawn on the fuselage)
-  if (fus || tail) {
-    const pc = htp;
-    const rootLE = 33.2, tipTE = 37.45;
-    for (let m = rootLE; m <= tipTE; m += 0.5 / s) {
-      const u = Math.min(1, m / LEN);
-      const yt = fuseTop + topLine(u) * fh, yb = fuseTop + bottomLine(u) * fh;
-      const yc = yt + 0.47 * (yb - yt) - (m - rootLE) * 0.1 * s;   // slight dihedral
-      // thickness: a thin wedge, fuller at the root chord, tapering to the tip
-      const span = Math.min(1, (m - rootLE) / (tipTE - rootLE));
-      const th = (0.34 - 0.24 * span) * s * (m < rootLE + 0.6 ? (m - rootLE) / 0.6 : 1);
-      const px = Math.round(X(m));
-      for (let py = Math.floor(yc - th * 0.55); py <= Math.ceil(yc + th * 0.45); py++) {
-        const shade = py < yc ? 1.04 : 0.82;
-        put(px, py, Math.min(255, pc[0] * shade), Math.min(255, pc[1] * shade), Math.min(255, pc[2] * shade));
-      }
-    }
+  // ---- cockpit windows: windscreen, sliding window and aft window, the A320's black band
+  if (fus) {
+    const sill = (x) => 2.78 + (x - 1.5) * 0.18, head = (x) => TOP(x) - 0.16;
+    const pane = (x0, x1, front, back) => {
+      const pts = [[x0 + front, head(x0 + front)]];
+      for (let x = x0 + front; x <= x1 - back; x += 0.05) pts.push([x, head(x)]);
+      pts.push([x1 - back, head(x1 - back)], [x1, sill(x1)], [x0, sill(x0)]);
+      poly(pts, vgrad(head(x0) + 0.05, sill(x0), [[0, '#2e3c47'], [0.35, '#18212a'], [1, '#0f151b']]));
+    };
+    pane(1.5, 2.12, 0.4, 0);       // windscreen, its front edge raked back
+    pane(2.2, 2.78, 0, 0);         // sliding window
+    pane(2.86, 3.36, 0, 0.2);      // aft window, narrowing to the top
   }
 
-  // ---- engine nacelle and pylon (in front of the fuselage)
-  const eng = images[engine];
-  if (eng) {
-    const E = surfaceOf(eng, zones[engine], 1024, false);
-    const k = 1024 / KIT;
-    const len = 4.4, dia = 2.2, front = 10.1;
-    const cy = fuseTop + fh + 0.35 * s;
-    // pylon: a plain silhouette in the pylon's own paint (its unwrapped texture is no side view)
-    const pyl = { x: 220, y: 3160, w: 1520, h: 400 };
-    const pc = meanPaint(surfaceOf(eng, null, 1024, false), zones[engine], pyl, 1024);
-    const plen = 4.2, ph = plen * (pyl.h / pyl.w) * 0.8;
-    const pTop = cy - dia * s * 0.5 - ph * s * 0.55, pBot = pTop + ph * s;
-    for (let mm = 0; mm < plen * s; mm++) {
-      const xf = mm / (plen * s);
-      const px = Math.round(X(front + 1.5 + mm / s));
-      // leading edge slopes down to the nacelle; the trailing end tapers into the wing
-      const yTop = pTop + (xf < 0.35 ? (1 - xf / 0.35) * ph * s * 0.55 : 0);
-      const yBot = pBot - (xf > 0.8 ? ((xf - 0.8) / 0.2) * ph * s * 0.5 : 0);
-      for (let py = Math.floor(yTop); py < yBot; py++) {
-        const shade = 0.86 + 0.1 * (1 - (py - pTop) / (pBot - pTop));
-        put(px, py, pc[0] * shade, pc[1] * shade, pc[2] * shade);
-      }
-    }
-    // nacelle: the outer side is the top half of each engine strip (left engine: strip 1, inlet on the left)
-    const rowTop = flip ? 1229 : 0, rowBot = rowTop + 614;
-    const colStart = 128, colEnd = 3700;
-    for (let mm = 0; mm < len * s; mm++) {
-      const xn = mm / (len * s);
-      const r = (dia / 2) * s * (xn < 0.06 ? 0.86 + 0.14 * (xn / 0.06) : xn > 0.72 ? 1 - 0.38 * ((xn - 0.72) / 0.28) : 1);
-      const px = Math.round(X(front + mm / s));
-      let kx = colStart + xn * (colEnd - colStart);
-      if (flip) kx = KIT - 1 - kx;
-      for (let py = Math.floor(cy - r); py <= Math.ceil(cy + r); py++) {
-        const t = Math.min(1, Math.max(0, (py + 0.5 - (cy - r)) / (2 * r)));
-        const v = Math.acos(1 - 2 * t) / Math.PI;
-        const ky = rowTop + v * (rowBot - rowTop - 1);
-        const i = (Math.floor(ky * k) * 1024 + Math.floor(kx * k)) * 4;
-        const light = 0.72 + 0.28 * Math.sin(Math.PI * Math.min(1, v * 1.1));
-        put(px, py, Math.min(255, E.d[i] * light), Math.min(255, E.d[i + 1] * light), Math.min(255, E.d[i + 2] * light));
-      }
-    }
-    // dark inlet lip
-    ctx.putImageData(out, 0, 0);
-    ctx.fillStyle = 'rgba(20,22,26,.85)';
-    const ix = X(front);
+  // ---- APU exhaust at the tail cone's tip
+  {
+    const zt = TOP(LEN), zb = BOT(LEN), zc = (zt + zb) / 2;
+    ctx.fillStyle = '#3b4146';
     ctx.beginPath();
-    ctx.ellipse(ix, cy, 0.16 * s, (dia / 2) * s * 0.84, 0, 0, Math.PI * 2);
+    ctx.ellipse(X(LEN - 0.05), Y(zc), 0.1 * s, (zt - zb) * 0.42 * s, 0, 0, Math.PI * 2);
     ctx.fill();
-    return;
+    ctx.fillStyle = '#15181a';
+    ctx.beginPath();
+    ctx.ellipse(X(LEN), Y(zc), 0.06 * s, (zt - zb) * 0.3 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
-  ctx.putImageData(out, 0, 0);
+
+  // ---- wing, seen from the side: each spanwise section is a thin airfoil, the tip nearest
+  const naca = (x) => 5 * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1015 * x ** 4);
+  const wingPart = (ya, yb) => {
+    for (let y = ya; y < yb; y += 0.12) {
+      const le = WING.le(y), te = WING.te(y), c = te - le, th = WING.th(y, c), zc = WING.zc(y);
+      const pts = [];
+      for (let i = 0; i <= 16; i++) { const t = (i / 16) ** 1.6; pts.push([le + t * c, zc + th * naca(t) * 0.62 + th * 0.12 * Math.sin(Math.PI * t)]); }
+      for (let i = 16; i >= 0; i--) { const t = (i / 16) ** 1.6; pts.push([le + t * c, zc - th * naca(t) * 0.38]); }
+      const near = (y - WING.y0) / (WING.y1 - WING.y0);
+      poly(pts, vgrad(zc + th * 0.5, zc - th * 0.4, [[0, rgb(wingCol, 0.9)], [0.3, rgb(wingCol, 0.7 + 0.06 * near)], [1, rgb(wingCol, 0.44)]]));
+      // flap track fairings hang under the trailing edge
+      for (const fy of CANOES) if (Math.abs(y - fy) < 0.06) {
+        const a = le + 0.62 * c, b = te + 0.7, lo = zc - th * 0.3;
+        const cp = [];
+        for (let i = 0; i <= 12; i++) { const t = i / 12; cp.push([a + (b - a) * t, lo - 0.24 * Math.sin(Math.PI * Math.pow(t, 0.75))]); }
+        cp.push([b, lo + 0.05], [a, lo + 0.05]);
+        poly(cp, vgrad(lo, lo - 0.24, [[0, rgb(wingCol, 0.66)], [1, rgb(wingCol, 0.4)]]));
+      }
+    }
+  };
+  wingPart(WING.y0, MAIN_GEAR.y);
+
+  // ---- main gear (under the wing box) and nose gear
+  const gear = (x, r, topZ, drag) => {
+    const zc = GROUND + r;
+    // strut and oleo
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#6b7177'; ctx.lineWidth = Math.max(2, 0.2 * s);
+    ctx.beginPath(); ctx.moveTo(X(x - 0.12), Y(topZ)); ctx.lineTo(X(x - 0.03), Y(zc + r * 0.9)); ctx.stroke();
+    ctx.strokeStyle = '#c9ced3'; ctx.lineWidth = Math.max(1.5, 0.12 * s);
+    ctx.beginPath(); ctx.moveTo(X(x - 0.05), Y(zc + r * 1.25)); ctx.lineTo(X(x), Y(zc)); ctx.stroke();
+    if (drag) {
+      ctx.strokeStyle = '#596066'; ctx.lineWidth = Math.max(1.2, 0.09 * s);
+      ctx.beginPath(); ctx.moveTo(X(x - drag), Y(topZ + 0.05)); ctx.lineTo(X(x - 0.08), Y(zc + r * 1.6)); ctx.stroke();
+    }
+    // tyre and hub
+    ctx.fillStyle = '#1b1d1f';
+    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2c2f32';
+    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.86, 0, Math.PI * 2); ctx.fill();
+    const hg = ctx.createRadialGradient(X(x) - r * s * 0.15, Y(zc) - r * s * 0.15, 1, X(x), Y(zc), r * s * 0.55);
+    hg.addColorStop(0, '#d5d9dc'); hg.addColorStop(1, '#7d8489');
+    ctx.fillStyle = hg;
+    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.52, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#4a5055';
+    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.16, 0, Math.PI * 2); ctx.fill();
+  };
+  {
+    // main gear leg door, in the belly colour
+    const x = MAIN_GEAR.x;
+    poly([[x + 0.05, -0.32], [x + 0.62, -0.32], [x + 0.5, -1.0], [x + 0.08, -1.0]], vgrad(-0.32, -1.0, [[0, rgb(belly, 0.92)], [1, rgb(belly, 0.72)]]));
+    gear(x, MAIN_GEAR.r, -0.3, 0.85);
+    // nose gear and its doors
+    const nx = NOSE_GEAR.x, nz = BOT(nx);
+    gear(nx, NOSE_GEAR.r, nz + 0.02, 0);
+    poly([[nx - 0.95, nz + 0.02], [nx - 0.88, nz + 0.02], [nx - 0.9, nz - 0.62], [nx - 0.97, nz - 0.6]], rgb(belly, 0.8));
+    ctx.fillStyle = '#f6f3e6';
+    ctx.beginPath(); ctx.arc(X(nx - 0.12), Y(nz - 0.55), Math.max(1.2, 0.06 * s), 0, Math.PI * 2); ctx.fill();
+  }
+
+  wingPart(MAIN_GEAR.y, ENGINE_Y);
+
+  // ---- pylon
+  {
+    const f = E.front, L = E.len, topZ = E.cy + E.r;
+    const wz = WING.zc(ENGINE_Y) - WING.th(ENGINE_Y, WING.te(ENGINE_Y) - WING.le(ENGINE_Y)) * 0.25;
+    const back = f + L + (E.core ? E.core.len * 0.7 : 0.2);
+    poly([[f + 0.3 * L, topZ - 0.06], [f + 0.42 * L, topZ + 0.32], [WING.le(ENGINE_Y) - 0.4, wz + 0.05], [17.4, wz + 0.12],
+      [18.4, E.cy + E.r * 0.55], [back, E.cy + (E.core ? E.core.r0 * 0.9 : E.r * 0.6)], [f + 0.62 * L, topZ - 0.06]],
+    vgrad(wz + 0.1, topZ - 0.06, [[0, rgb(pylonCol, 0.98, 6)], [1, rgb(pylonCol, 0.78)]]));
+  }
+
+  // ---- engine: exhaust core and plug, the textured nacelle, the inlet lip
+  {
+    const f = E.front, L = E.len, cy = E.cy;
+    const metal = (z0, z1) => vgrad(z0, z1, [[0, '#d7dbde'], [0.45, '#9aa1a7'], [1, '#4d5459']]);
+    let tailX = f + L, tailR = E.r * E.lipTo * 0.62;
+    if (E.core) {
+      const c = E.core;
+      poly([[f + L - 0.1, cy + c.r0], [f + L + c.len, cy + c.r1], [f + L + c.len, cy - c.r1], [f + L - 0.1, cy - c.r0]], metal(cy + c.r0, cy - c.r0));
+      tailX = f + L + c.len; tailR = c.r1 * 0.78;
+    }
+    poly([[tailX - 0.05, cy + tailR], [tailX + E.plug, cy + 0.03], [tailX + E.plug, cy - 0.03], [tailX - 0.05, cy - tailR]],
+      vgrad(cy + tailR, cy - tailR, [[0, '#8b9196'], [0.5, '#5d6368'], [1, '#2f3438']]));
+    if (eng) {
+      const k = eng.size / KIT;
+      // the outer side is the top half of each engine strip (left engine: strip 1, inlet on the left)
+      const rowTop = flip ? 1229 : 0, rowBot = rowTop + 614, colStart = 128, colEnd = 3700;
+      const radius = (xn) => E.r * (xn < 0.07 ? 0.9 + 0.1 * Math.sin((xn / 0.07) * Math.PI / 2)
+        : xn > 0.62 ? 1 - (1 - E.lipTo) * ((xn - 0.62) / 0.38) ** 1.4 : 1);
+      layer((put) => {
+        const pa = Math.floor(Math.min(X(f), X(f + L))), pb = Math.ceil(Math.max(X(f), X(f + L)));
+        for (let px = pa; px <= pb; px++) {
+          const xn = (M(px + 0.5) - f) / L;
+          if (xn < 0 || xn > 1) continue;
+          const r = radius(xn) * s, yc = Y(cy);
+          let kx = colStart + xn * (colEnd - colStart);
+          if (flip) kx = KIT - 1 - kx;
+          for (let py = Math.floor(yc - r); py <= Math.ceil(yc + r); py++) {
+            const t = (py + 0.5 - (yc - r)) / (2 * r);
+            let a = 255;
+            if (t < 0) a = 255 * (1 + t * 2 * r); else if (t > 1) a = 255 * (1 - (t - 1) * 2 * r);
+            if (a <= 0) continue;
+            const tt = Math.min(1, Math.max(0, t));
+            const v = Math.acos(1 - 2 * tt) / Math.PI;
+            sample(eng, kx * k, (rowTop + v * (rowBot - rowTop - 1)) * k, tmp);
+            const Lt = lighting(Math.PI * v);
+            put(px, py, Math.min(255, tmp[0] * Lt.shade + 70 * Lt.spec), Math.min(255, tmp[1] * Lt.shade + 70 * Lt.spec), Math.min(255, tmp[2] * Lt.shade + 70 * Lt.spec), a);
+          }
+        }
+      });
+    }
+    // polished inlet lip
+    const lx = X(f + 0.02), ry = E.r * 0.92 * s;
+    const lg = ctx.createLinearGradient(0, Y(cy) - ry, 0, Y(cy) + ry);
+    lg.addColorStop(0, '#f1f3f4'); lg.addColorStop(0.5, '#b8bec3'); lg.addColorStop(1, '#6f767c');
+    ctx.fillStyle = lg;
+    ctx.beginPath(); ctx.ellipse(lx, Y(cy), Math.max(1.5, 0.09 * s), ry, 0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  wingPart(ENGINE_Y, WING.y1);
+
+  // ---- sharklet: the wing sheet's own wingtip artwork, standing on the tip
+  {
+    const tipLE = WING.le(WING.y1), zt = WING.zc(WING.y1);
+    // left view: the left wingtip's first shape (its tip up and aft, to the right);
+    // right view: the right wingtip's first shape, which leans the other way
+    // only the winglet itself: the sheet's shape runs on into the wingtip's top below it
+    const rect = flip ? { x: 2040, y: 3060, w: 1000, h: 780 } : { x: 0, y: 3060, w: 1000, h: 780 };
+    const xa = tipLE - 0.05, xb = tipLE + 2.65, za = zt + 2.3, zb = zt + 0.02;
+    if (wings) layer((put) => {
+      const k = wings.size / KIT;
+      const pa = Math.floor(Math.min(X(xa), X(xb))), pb = Math.ceil(Math.max(X(xa), X(xb)));
+      for (let py = Math.floor(Y(za)); py <= Math.ceil(Y(zb)); py++) {
+        const z = (groundY - py - 0.5) / s + GROUND;
+        const ky = rect.y + (za - z) / (za - zb) * rect.h;
+        for (let px = pa; px <= pb; px++) {
+          const m = M(px + 0.5);
+          // screen-left to screen-right across the sheet's rectangle
+          const fx = flip ? (xb - m) / (xb - xa) : (m - xa) / (xb - xa);
+          if (fx < 0 || fx > 1) continue;
+          sample(wings, (rect.x + fx * rect.w) * k, ky * k, tmp);
+          if (tmp[3] < 8) continue;
+          const sh = 0.82 + 0.2 * Math.min(1, (z - zb) / (za - zb));
+          put(px, py, tmp[0] * sh, tmp[1] * sh, tmp[2] * sh, tmp[3]);
+        }
+      }
+    });
+    else poly([[tipLE, zt], [tipLE + 1.5, zt + 0.05], [tipLE + 2.35, za], [tipLE + 1.95, za]], rgb(wingCol));
+  }
 }

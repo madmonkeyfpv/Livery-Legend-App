@@ -285,7 +285,7 @@ async function drawPlane() {
   const token = ++drawToken;
   const L = cur();
   const slots = L ? slotItems(L) : {};
-  const want = ['a320_fuselage', 'a320_tail', state.engine || 'a320_engines_cfm'];
+  const want = ['a320_fuselage', 'a320_tail', 'a320_wings', state.engine || 'a320_engines_cfm'];
   const images = {}, zones = {};
   for (const id of want) {
     const v = slots[id];

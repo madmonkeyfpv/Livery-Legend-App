@@ -313,7 +313,7 @@ function inpaint(rgb, holes, known, size) {
   }
 }
 
-function connectedComponents(mask, size) {
+export function connectedComponents(mask, size) {
   // mask: Uint8Array; returns [{ pixels: Int32Array, x0, y0, x1, y1 }], 8-connected
   const seen = new Uint8Array(mask.length);
   const comps = [];
