@@ -144,7 +144,10 @@ def rows_per_m(m):
     return 921.6 / (np.pi * max(h, 1.0) / 2)
 
 
-DEMARC = 276                     # rows: Night below, camouflage above (Pattern No. 2 boundary)
+# rows: camouflage above, Night below. The line is the wing's mid-thickness where it meets the
+# fuselage (1.2 m above the keel of a 4.14 m fuselage, seen from the side), so the camouflage comes
+# down the side to the wing line and the belly is black
+DEMARC = 588
 
 NOSE_ROWS = [84, 290, 545, 847]
 NOSE_BEND = [
@@ -197,6 +200,17 @@ def bomb_icon(w=80, h=160):
     return im.resize((w, h), Image.LANCZOS)
 
 
+# RAF Sky: the codes are on the camouflage now, where dull red would hardly show
+SKY = (196, 204, 170)
+
+
+def tint(im, rgb):
+    """The same image in one colour, keeping its alpha."""
+    out = Image.new('RGBA', im.size, tuple(rgb) + (0,))
+    out.putalpha(im.getchannel('A'))
+    return out
+
+
 def side(left):
     """One side of the fuselage, straight, as seen: 8192 px long, crown at row 0."""
     H, W = 922, 8192
@@ -210,18 +224,24 @@ def side(left):
     Yat = lambda x: rows_per_m(m_at(x))
     rear = 4096 if left else 0                  # where the rear strip starts on this canvas
     flip = (lambda x: rear + x) if left else (lambda x: 4096 - x)   # rear-strip x as on the left side
-    # roundel straddling the rear door; on the left the squadron code is forward and the aircraft
-    # letter aft, serial under the tailplane
-    disc(c, flip(2290), 515, type_c1(1.0), X, Yat(flip(2290)))
-    if left:
-        paste_m(c, rgba('txt-code-RJ'), flip(2030), 537, 1.05, X * 1.04, Yat(flip(1830)), 'r')
-        paste_m(c, rgba('txt-code-L'), flip(2550), 537, 1.05, X * 1.04, Yat(flip(2630)), 'l')
-        paste_m(c, rgba('txt-serial'), flip(2960), 668, 0.45, X, Yat(flip(3200)), 'l')
-    else:
-        # reads "RJ (roundel) L" from this side too: RJ aft of the roundel, L forward of it
-        x0, _ = paste_m(c, rgba('txt-code-RJ'), flip(2550), 537, 1.05, X * 1.04, Yat(flip(2750)), 'r')
-        paste_m(c, rgba('txt-code-L'), flip(2030), 537, 1.05, X * 1.04, Yat(flip(1950)), 'l')
-        paste_m(c, rgba('txt-serial'), x0 - 40, 668, 0.45, X, Yat(flip(3250)), 'r')
+    # the code group "RJ (roundel) L", read the same way from either side, on the side's centreline
+    # (row 460), its aft end 0.3 m forward of the rear door (door from rear-strip x 2243)
+    MID, GAP, R_M = 460, 42, 1.0
+    end = 2243 - 0.3 * X                        # rear-strip x of the group's aft end
+    rj, el = rgba('txt-code-RJ'), rgba('txt-code-L')
+    w_of = lambda im: 1.05 * trim(im).size[0] / trim(im).size[1] * X * 1.04
+    aft, fwd = (el, rj) if left else (rj, el)  # the letters next to the door, and the ones forward
+    a1 = end - w_of(aft)                        # aft letters: a1 .. end
+    rc = a1 - GAP - R_M * X                     # roundel centre
+    f1 = rc - R_M * X - GAP                     # forward letters end here
+    disc(c, flip(rc), MID, type_c1(R_M), X, Yat(flip(rc)))
+    for im, x0, x1 in ((aft, a1, end), (fwd, f1 - w_of(fwd), f1)):
+        xm = (x0 + x1) / 2
+        # the left edge on the canvas: rear-strip x runs the canvas's way on the left side, the other
+        # way on the right
+        paste_m(c, tint(im, SKY), flip(x0 if left else x1), MID, 1.05, X * 1.04, Yat(flip(xm)), 'l')
+    # serial under the tailplane
+    paste_m(c, rgba('txt-serial'), flip(2960), 668, 0.45, X, Yat(flip(3200)), 'l' if left else 'r')
     if left:
         # bomb tally, 21 ops, three rows aft of the crew door, below the windows
         icon = bomb_icon()
