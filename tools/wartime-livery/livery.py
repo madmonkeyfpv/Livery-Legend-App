@@ -310,7 +310,7 @@ def side(left):
     Yat = lambda x: rows_per_m(m_at(x))
     rear = 4096 if left else 0                  # where the rear strip starts on this canvas
     flip = (lambda x: rear + x) if left else (lambda x: 4096 - x)   # rear-strip x as on the left side
-    # the code group "RJ (roundel) L", read the same way from either side, on the side's centreline,
+    # the code group "RJ (roundel) L", read the same way from either side, centred on the window line,
     # its aft end 0.3 m forward of the rear door (door from rear-strip x 2243). It is drawn as seen
     # from the side, level, then wrapped onto the strip, so it stays straight where the belly sweeps up
     P, GAP, R_M, H_M = 400, 0.19, 1.0, 1.05
@@ -320,7 +320,7 @@ def side(left):
     aft, fwd = (el, rj) if left else (rj, el)  # the letters next to the door, and the ones forward
     m_rc = m_end - w_of(aft) - GAP - R_M        # roundel centre, metres from the nose
     m_fwd = m_rc - R_M - GAP - w_of(fwd)
-    z_mid = (TOP_AT(m_rc) + BOT_AT(m_rc)) / 2
+    z_mid = 2.555                               # the cabin windows' centre line there, above the keel
     z_top = z_mid + R_M + 0.05
     g = Level(m_fwd, m_end, z_top, z_mid - R_M - 0.05, P, left)
     g.disc(m_rc, z_mid, type_c1(R_M))
@@ -484,9 +484,15 @@ def finish(name, img, flatten=False):
             if (E[o] & km).sum() < 15:
                 continue
             sub = img[o]
-            # filled with the plain paint under the markings (camouflage or Night), so a window or
-            # marker box a letter or roundel crosses keeps the colour round it, not the letter's
-            base = PLAIN['fuselage'][o] if 'fuselage' in PLAIN else sub
+            # filled with the plain paint under the markings (camouflage or Night). Where a marking
+            # (the codes, the roundel) crosses a window it is left alone: painted across the window,
+            # as the real codes were, rather than cut round it in a flat patch
+            if 'fuselage' in PLAIN:
+                base = PLAIN['fuselage'][o]
+                if (np.abs(sub[km] - base[km]).max(1) > 40).mean() > 0.1:
+                    continue
+            else:
+                base = sub
             sub[g] = np.median(base[km], axis=0)
             print(f'  flattened {name} x {o[1].start}-{o[1].stop} y {o[0].start}-{o[0].stop}', flush=True)
         # the strips meet at rows 921/922, 1842/1843, 2764/2765: where that seam is keep-clear,

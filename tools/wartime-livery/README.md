@@ -2,7 +2,7 @@
 
 Builds a fictional RAF night-bomber livery for the NVAN A320 paint kit, ready to drop into Livery Legend.
 Dark Green / Dark Earth camouflage down to the wing line with Night (black) undersides, Type C1
-roundels on the fuselage centreline just forward of the rear door (reading **RJ ◉ L** in Sky on both sides), Type B roundels on the upper wings, fin flashes, and pin-up nose art
+roundels centred on the cabin window line just forward of the rear door (reading **RJ ◉ L** in Sky on both sides), Type B roundels on the upper wings, fin flashes, and pin-up nose art
 on the nose, engines and winglets. Everything (names, codes, serial) is fictional. See `CREDITS.txt`
 for the CC0 pin-up drawings in `src/` and where they came from.
 
