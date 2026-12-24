@@ -1,0 +1,22 @@
+RJ-L "Midnight Mae" - fictional RAF night-bomber scheme for the NVAN A320 paint kit
+==================================================================================
+
+Everything here is fictional: the squadron code RJ-L, the serial QZ717, the names
+Midnight Mae, Ruby's Revenge, Lucky Lil, Pistol Peggy and Vera, and the 21-op bomb tally.
+
+Scheme: Dark Green / Dark Earth disruptive camouflage on the upper surfaces, Night (matt black)
+sides and undersides, dull-red codes and serial. Type C1 roundels (yellow-outlined) on the rear
+fuselage, Type B (red/blue) roundels on the upper wings, red-white-blue fin flashes.
+
+Pin-up art (colours added by this tool). Every drawing is CC0 / public domain from Openclipart:
+  - Midnight Mae (nose, left):   "Retro Pinup II" by Stebel        https://openclipart.org/detail/58195
+  - Ruby (nose, right):          "Retro pin-up girl" by liftarn     https://openclipart.org/detail/331836
+                                 (traced from a public-domain comic)
+  - Lucky Lil (left engine):     "Pinup" by liftarn                 https://openclipart.org/detail/337496
+  - Pistol Peggy (right engine): "Pinup" by liftarn                 https://openclipart.org/detail/337498
+  - Vera (winglets):             "Pinup" by liftarn                 https://openclipart.org/detail/337497
+Lettering: Lobster, Roboto Condensed (SIL Open Font License).
+
+Files: a320_fuselage, a320_tail, a320_wings, a320_engines_cfm, a320_engines_iae,
+a320_engines_leap (all 4096 x 4096, kit layout, details layer applied) + nvan-livery.json.
+Checked with Livery Legend: all six sheets "Already met the spec".
