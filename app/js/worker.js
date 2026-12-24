@@ -10,16 +10,25 @@ import { parseLenientJSON, fromJSON, fromCfg, buildJSON, checkMeta, safeFileName
 import { textureKey, detectLayout, selcalFromCfg, decodeSource, planSheets } from './simimport.js';
 import { decodeAny } from './decode.js';
 
+// the app's own files: when the server behind the window has gone (the Windows app was closed or stopped while
+// its window stayed open), fetch fails without a status, so say what to do instead of "Failed to fetch"
+const appFetch = async (url) => {
+  try { return await fetch(url); }
+  catch {
+    throw new Error('Livery Legend has stopped running behind this window, so it cannot load its files. Close this window and open Livery Legend again.');
+  }
+};
+
 const remapBase = new URL('../remap/', import.meta.url);
 const loadMap = async (layoutId, file) => {
-  const r = await fetch(new URL(`${layoutId}/${file}`, remapBase));
+  const r = await appFetch(new URL(`${layoutId}/${file}`, remapBase));
   if (!r.ok) throw new Error('Could not load the lookup map ' + file);
   return new Uint8Array(await r.arrayBuffer());
 };
 
 const kitBase = new URL('../kit/', import.meta.url);
 const kit = createKit(async (name) => {
-  const r = await fetch(new URL(name, kitBase));
+  const r = await appFetch(new URL(name, kitBase));
   if (!r.ok) throw new Error('Could not load the paint kit file ' + name);
   return new Uint8Array(await r.arrayBuffer());
 });
@@ -352,7 +361,7 @@ async function exportFile(liveryId, itemId, req) {
 async function demo(options) {
   post('busy', { text: 'Loading the example' });
   const names = SHEETS.map((s) => s.id);
-  const fetchBytes = async (n) => new Uint8Array(await (await fetch(new URL('example/' + n, kitBase))).arrayBuffer());
+  const fetchBytes = async (n) => new Uint8Array(await (await appFetch(new URL('example/' + n, kitBase))).arrayBuffer());
   const entries = [];
   for (const n of names) {
     const bytes = await fetchBytes(n + '.png');

@@ -13,6 +13,9 @@ F_CROWN = 3146.0        # crown row
 F_KEEL = 7220.0         # belly band centre row
 F_Z0 = [0.7575, 12.137, 24.527]   # station at x = 0 of each fuselage sheet
 F_SPLIT = [13.6, 24.9]
+NOSE_CUT = 3.6          # m from the nose tip: forward of this the Fenix nose is in loose pieces
+NOSE_CUT2 = 4.4         # behind the cockpit side windows, forward of the first door
+NOSE_STATIONS = [3.6, 3.8, 4.0, 4.2, 4.4, 5.8, 6.0, 6.2]   # where the nose takes its paint from, first that is plain paint
 F_A_MAX = 2714.0        # px from the crown to the main band's edge where the fuselage is a full cylinder
 
 def run_extent(col, start, step, gap):
@@ -53,7 +56,7 @@ def fuselage(res):
     hmax = np.zeros(zb.max() + 2); np.maximum.at(hmax, zb, hs)
     ok = ~np.isnan(zs) & (node >= 0)
     H = np.zeros_like(zs)
-    H[ok] = hmax[np.clip(np.round(zs[ok] * 10).astype(int), 0, len(hmax) - 1)]
+    H[ok] = np.interp(zs[ok] * 10, np.arange(len(hmax)), hmax)   # smooth along the aircraft: no steps every 10 cm
     sheet = np.where(zs < F_SPLIT[0], 0, np.where(zs < F_SPLIT[1], 1, 2)); sheet[~ok] = 0
     u = (zs - np.array(F_Z0)[sheet]) * F_KU
     col = np.clip((u / 8).astype(int), 0, 1023); col[~ok] = 0
@@ -107,16 +110,123 @@ def fuselage(res):
     valid = ok & np.where(inA, onA, onB) & ~np.isnan(v)
     # nose (cockpit windows, radome) and tail cone tip are cut into loose pieces: only the crown strip maps directly,
     # the rest takes the paint of the nearest mapped skin
-    valid &= (zs >= 4.2)   # the nose is cut into small pieces: carry the skin just aft of it forward
+    nose = ok & (zs < NOSE_CUT)
+    # near the nose the windscreen pieces cut the upper lobes short: the upper half there is never belly
+    nose |= ok & ~inA & (zs < 6.5) & (np.abs(s) < H - 1.6)   # the belly band is ~1.5 m of arc each side of the keel
     valid &= ~(tip & ~inA & (hw < 120))
     valid &= ~(tip & ~inA & (np.minimum(cnt_po, cnt_st) < 0.5 * np.maximum(cnt_po, cnt_st)))   # a lobe cut short by packed parts   # past the belly band's point: take the neighbouring skin
     # the belly band's ends are pieces too
     pass
     valid &= (u > 4) & (u < SRC - 4) & (v > 4) & (v < SRC - 4)
+    valid &= ~nose
     out = np.full((res, res, 3), np.nan, np.float32)
     out[..., 0] = np.where(valid, sheet, -1)
     out[..., 1] = u / SRC; out[..., 2] = v / SRC
-    print('fuselage valid %.3f of covered' % (valid.sum() / ok.sum()))
+    # the nose (windscreen, radome) is cut into loose pieces: carry the skin straight forward, at the same fraction
+    # of the way round. Below the cockpit windows it comes from NOSE_CUT (forward of the name under them); where
+    # NOSE_CUT runs through the window pieces, from NOSE_CUT2 behind them (forward of the door)
+    srcs = [np.load(f'fenix/{n}.4096.npy', mmap_mode='r') for n in FENIX_SHEETS[:3]]
+    # the cockpit side-window pieces on the first sheet: black outlines (filled in) near the nose
+    s1 = np.asarray(srcs[0][::4, ::4, :3])
+    blk1 = (s1.max(2) < 34) & (s1[..., 2] - s1[..., 0] < 12)
+    blk1[:, 320:] = False
+    lab, nl = ndi.label(blk1)
+    WIN = np.zeros_like(blk1)
+    for i_, sl in enumerate(ndi.find_objects(lab), 1):
+        hgt, wid = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        if hgt * wid < 300: continue
+        piece = ndi.binary_fill_holes(lab[sl] == i_)
+        if piece.sum() > 2 * (lab[sl] == i_).sum():      # an outline round something: a window piece
+            WIN[sl] |= piece
+    WIN = ndi.binary_dilation(WIN, iterations=3)
+    print('window pieces', ndi.label(WIN)[1], WIN.sum())
+    def plain(idx):
+        # source colour of map entries idx is plain livery paint: white, navy or red, not a window piece
+        e = out.reshape(-1, 3)[idx]
+        res_ = np.zeros(len(idx), bool)
+        for k in range(3):
+            w = e[:, 0] == k
+            if not w.any(): continue
+            px = np.asarray(srcs[k][np.clip((e[w, 2] * 4096).astype(int), 0, 4095), np.clip((e[w, 1] * 4096).astype(int), 0, 4095)])[:, :3]
+            whiteish = (px.min(1) > 150) & (px.max(1) - px.min(1) < 30)
+            navy = np.abs(px - np.array([21, 26, 41])).max(1) < 22
+            red = (px[:, 0] > 120) & (px[:, 1] < 70) & (px[:, 2] < 70)
+            inwin = WIN[np.clip((e[w, 2] * 1024).astype(int), 0, 1023), np.clip((e[w, 1] * 1024).astype(int), 0, 1023)] if k == 0 else False
+            res_[w] = (whiteish | navy | red) & ~inwin
+        return res_
+    def station(zc, want):
+        sel = ok & ~nose & valid & (out[..., 0] >= 0) & (np.abs(zs - zc) < 0.03)
+        Hc = np.median(H[sel])
+        fs_all = s[sel] / max(Hc, 1e-3)
+        order = np.argsort(fs_all); fs = fs_all[order]
+        j = np.clip(np.searchsorted(fs, want), 1, len(fs) - 1); jj = j - 1
+        ids = np.nonzero(sel.ravel())[0][order]
+        ea, eb = out.reshape(-1, 3)[ids[jj]], out.reshape(-1, 3)[ids[j]]
+        t = np.clip((want - fs[jj]) / np.maximum(fs[j] - fs[jj], 1e-6), 0, 1)[:, None]
+        e = np.where(t < 0.5, ea, eb).copy()
+        close = (ea[:, 0] == eb[:, 0]) & (np.abs(ea[:, 1:] - eb[:, 1:]).max(1) < 64 / 8192)
+        e[close, 1:] = (ea[:, 1:] * (1 - t) + eb[:, 1:] * t)[close]
+        near_ = np.minimum(np.abs(fs[jj] - want), np.abs(fs[j] - want)) < 0.03
+        return e, np.where(t[:, 0] < 0.5, ids[jj], ids[j]), near_
+    # Fenix paints its cockpit side-window pieces into the skin just aft of NOSE_CUT: black there is not paint
+    near = ok & ~nose & (out[..., 0] >= 0) & (zs < NOSE_CUT2) & (np.abs(s) > 0.3 * H)
+    ni = np.nonzero(near.ravel())[0]
+    if len(ni):
+        e = out.reshape(-1, 3)[ni]; blk = np.zeros(len(ni), bool)
+        w = e[:, 0] == 0
+        if w.any():
+            blk[w] = WIN[np.clip((e[w, 2] * 1024).astype(int), 0, 1023), np.clip((e[w, 1] * 1024).astype(int), 0, 1023)]
+        for kk_ in range(3):
+            w = e[:, 0] == kk_
+            if not w.any(): continue
+            px = np.asarray(srcs[kk_][np.clip((e[w, 2] * 4096).astype(int), 0, 4095), np.clip((e[w, 1] * 4096).astype(int), 0, 4095)])[:, :3]
+            blk[w] |= (px.max(1) < 34) & (px[:, 2] - px[:, 0] < 12)
+        drop = ni[blk]
+        if len(drop):
+            out.reshape(-1, 3)[drop, 0] = -1
+            from scipy.ndimage import binary_dilation
+            dm = np.zeros(zs.size, bool); dm[drop] = True
+            dm = binary_dilation(dm.reshape(zs.shape), iterations=3) & ok & (zs < NOSE_CUT2) & (np.abs(s) > 0.3 * H)
+            out[dm, 0] = -1
+            nose = nose | dm
+    if nose.any():
+        want = np.clip(s[nose] / np.maximum(H[nose], 1e-3), -1, 1)
+        def colours(idx):
+            e = out.reshape(-1, 3)[idx]; c = np.zeros((len(idx), 3))
+            for k in range(3):
+                w = e[:, 0] == k
+                if w.any():
+                    c[w] = np.asarray(srcs[k][np.clip((e[w, 2] * 4096).astype(int), 0, 4095), np.clip((e[w, 1] * 4096).astype(int), 0, 4095)])[:, :3]
+            return c
+        def busy(idx, order_key):
+            # lettering: runs of white (or any other colour) with navy on both sides, along the arc
+            c = colours(idx)[np.argsort(order_key)]
+            navy = np.abs(c - np.array([21, 26, 41])).max(1) < 30
+            cls = np.where(navy, 0, 1)
+            runs = np.split(cls, np.nonzero(np.diff(cls))[0] + 1)
+            text = sum(1 for i in range(1, len(runs) - 1) if runs[i][0] == 1 and len(runs[i]) < 0.25 * len(cls))
+            return text
+        res_e = np.zeros((len(want), 3), np.float32); res_e[:, 0] = -1
+        for side in (+1, -1):
+            sw = np.sign(want) == side if side > 0 else np.sign(want) <= 0
+            if not sw.any(): continue
+            cands = []
+            for zc in NOSE_STATIONS:
+                e, idx, near_ = station(zc, want[sw])
+                ok_ = near_ & plain(idx)
+                score = busy(idx, want[sw])
+                cands.append((score, zc, e, ok_))
+            # the most forward station that is about as plain as the plainest: the nose matches the skin it meets
+            best = min(c[0] for c in cands)
+            print('  side %+d station scores' % side, [(c[1], c[0]) for c in cands])
+            cands.sort(key=lambda t: (t[0] > best + 1, t[1]))   # one stray run: a window scrap the fallback covers
+            e_side = cands[0][2].copy(); done = cands[0][3].copy()
+            for score, zc, e, ok_ in cands[1:]:
+                g = ok_ & ~done; e_side[g] = e[g]; done |= g
+            res_e[sw] = e_side
+            print('nose side %+d from station %.1f (changes %d)' % (side, cands[0][1], cands[0][0]))
+        out.reshape(-1, 3)[np.nonzero(nose.ravel())[0]] = res_e
+    print('fuselage valid %.3f of covered' % ((out[..., 0] >= 0).sum() / ok.sum()))
     return fill(out, pos, node >= 0, rows=int(3686 * res / 4096))
 
 def fill(out, pos, have, rows=None):

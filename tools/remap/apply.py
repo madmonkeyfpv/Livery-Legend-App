@@ -30,7 +30,7 @@ def upsample_map(m, size):
     uv = [c[..., 1:] for c in (c00, c01, c10, c11)]
     close = np.ones(same.shape, bool)
     for c in uv[1:]:
-        close &= np.all(np.abs(c - uv[0]) < 8 / 4096, axis=-1)
+        close &= np.all(np.abs(c - uv[0]) < 24 / 4096, axis=-1)
     lerp = (uv[0] * (1 - fx[..., None]) * (1 - fy[..., None]) + uv[1] * fx[..., None] * (1 - fy[..., None])
             + uv[2] * (1 - fx[..., None]) * fy[..., None] + uv[3] * fx[..., None] * fy[..., None])
     # nearest for texels at chart borders

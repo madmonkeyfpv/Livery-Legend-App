@@ -44,10 +44,18 @@ static class LiveryLegend
             var server = new Thread(() => Serve(listener)) { IsBackground = true };
             server.Start();
 
-            Process window = OpenWindow(root);
+            // each run gets a profile of its own: with a shared one, a second run's browser hands its window to the
+            // first run's browser and exits at once, and this run would stop serving a window that is still open
+            string profiles = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveryLegend", "windows");
+            RemoveOldProfiles(profiles);
+            string profile = Path.Combine(profiles, port.ToString());
+            Process window = OpenWindow(root, profile);
             if (window != null)
             {
                 window.WaitForExit();
+                listener.Stop();
+                RemoveProfile(profile);
+                return 0;
             }
             else
             {
@@ -131,11 +139,41 @@ static class LiveryLegend
         }
     }
 
+    /** The browser lets go of its profile a moment after its window closes. */
+    static void RemoveProfile(string dir)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); return; }
+            catch { Thread.Sleep(500); }
+        }
+    }
+
+    /** Profiles left by runs that ended without tidying up; one still in use by an open window cannot be deleted and stays. */
+    static void RemoveOldProfiles(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (var d in Directory.GetDirectories(dir))
+            {
+                try { Directory.Delete(d, true); } catch { }
+            }
+        }
+        catch { }
+        // the shared profile earlier versions used
+        try
+        {
+            string old = Path.Combine(Path.GetDirectoryName(dir), "window");
+            if (Directory.Exists(old)) Directory.Delete(old, true);
+        }
+        catch { }
+    }
+
     /** Edge (on every Windows 10/11 PC) or Chrome in app mode, with its own profile so it is its own window. */
-    static Process OpenWindow(string url)
+    static Process OpenWindow(string url, string profile)
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string profile = Path.Combine(local, "LiveryLegend", "window");
         Directory.CreateDirectory(profile);
         var candidates = new List<string>();
         foreach (var pf in new[] { Environment.GetEnvironmentVariable("ProgramFiles(x86)"), Environment.GetEnvironmentVariable("ProgramFiles"), local })

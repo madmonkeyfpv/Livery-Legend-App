@@ -150,7 +150,8 @@ export function applyMap(map, sources, white, zones, restColour) {
   const { res, idx, u, v } = map;
   const out = new Uint8Array(SIZE * SIZE * 4);
   const f = res / SIZE;
-  const tol = 8 / 4096;
+  // neighbours of one piece are ~2-17 px apart in a 4096 source; seams between pieces jump hundreds
+  const tol = 24 / 4096;
   for (let y = 0; y < SIZE; y++) {
     const fyv = (y + 0.5) * f - 0.5;
     const y0 = Math.min(res - 2, Math.max(0, Math.floor(fyv)));
