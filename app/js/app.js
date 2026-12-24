@@ -132,8 +132,7 @@ addEventListener('drop', async (e) => {
 });
 $('pick-files').addEventListener('change', (e) => { addFiles([...e.target.files].map((f) => ({ path: f.name, blob: f }))); e.target.value = ''; });
 $('pick-folder').addEventListener('change', (e) => { addFiles([...e.target.files].map((f) => ({ path: f.webkitRelativePath || f.name, blob: f }))); e.target.value = ''; });
-$('demo').addEventListener('click', () => { setStatus('Loading the example…'); worker.postMessage({ type: 'demo', broken: false, options: state.options }); });
-$('demo-broken').addEventListener('click', () => { setStatus('Loading the example…'); worker.postMessage({ type: 'demo', broken: true, options: state.options }); });
+$('demo').addEventListener('click', () => { setStatus('Loading the example…'); worker.postMessage({ type: 'demo', options: state.options }); });
 
 function addToSlot(sheetId, files) {
   setStatus('Adding ' + sheetById(sheetId).label + '…');

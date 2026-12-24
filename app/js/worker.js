@@ -30,7 +30,7 @@ self.onmessage = (e) => {
       else if (msg.type === 'file') await exportFile(msg.liveryId, msg.itemId, msg.req);
       else if (msg.type === 'removeItem') { liveries.get(msg.liveryId)?.items.delete(msg.itemId); }
       else if (msg.type === 'removeLivery') { liveries.delete(msg.liveryId); }
-      else if (msg.type === 'demo') await demo(msg.broken, msg.options);
+      else if (msg.type === 'demo') await demo(msg.options);
       else if (msg.type === 'addItem') await addItem(msg.liveryId, msg.files, msg.sheetId, msg.options);
     } catch (err) {
       post('error', { text: err && err.message ? err.message : String(err), req: msg.req });
@@ -277,80 +277,20 @@ async function exportFile(liveryId, itemId, req) {
 
 // ------------------------------------------------------------------ the kit's example livery
 
-async function demo(broken, options) {
+async function demo(options) {
   post('busy', { text: 'Loading the example' });
   const names = SHEETS.map((s) => s.id);
   const fetchBytes = async (n) => new Uint8Array(await (await fetch(new URL('example/' + n, kitBase))).arrayBuffer());
   const entries = [];
   for (const n of names) {
-    let bytes = await fetchBytes(n + '.png');
-    let path = 'ACME Airlines/' + n + '.png';
-    if (broken) path = brokenName(n, path);
-    entries.push({ path, size: bytes.length, read: async () => bytes });
+    const bytes = await fetchBytes(n + '.png');
+    entries.push({ path: 'ACME Airlines/' + n + '.png', size: bytes.length, read: async () => bytes });
   }
   const json = await fetchBytes('nvan-livery.json');
   entries.push({ path: 'ACME Airlines/nvan-livery.json', size: json.length, read: async () => json });
-  if (broken) await breakExample(entries);
   const { groups } = group(entries);
   for (const g of groups) await addGroup(g, options);
   post('idle', {});
-}
-
-function brokenName(n, path) {
-  return {
-    a320_tail: 'ACME Airlines/tail FINAL.png',
-    a320_wings: 'ACME Airlines/IMG_2231.png',
-    a320_fuselage: 'ACME Airlines/a320_fuselage.png',
-  }[n] || path;
-}
-
-// Makes the classic export mistakes on purpose, so the repairs can be seen working.
-async function breakExample(entries) {
-  const { decodePNG, toRGBA } = await import('./png.js');
-  const { resample } = await import('./convert.js');
-  for (const e of entries) {
-    if (!/\.png$/.test(e.path)) continue;
-    const bytes = await e.read();
-    if (e.path.includes('tail FINAL')) {
-      // guides left visible
-      const img = toRGBA(await decodePNG(bytes));
-      await overlayGuides(img, 'a320_tail');
-      const png = await encodePNG({ ...img, channels: 4 });
-      e.read = async () => png;
-    } else if (e.path.includes('IMG_2231')) {
-      // flipped and renamed
-      const img = toRGBA(await decodePNG(bytes));
-      const w = img.width, h = img.height, row = w * 4;
-      const out = new Uint8Array(img.data.length);
-      for (let y = 0; y < h; y++) out.set(img.data.subarray((h - 1 - y) * row, (h - y) * row), y * row);
-      const png = await encodePNG({ width: w, height: h, channels: 4, data: out });
-      e.read = async () => png;
-    } else if (e.path.includes('fuselage')) {
-      // exported at half size
-      const img = resample(toRGBA(await decodePNG(bytes)), 2048);
-      const png = await encodePNG(img);
-      e.read = async () => png;
-    }
-  }
-  kit.release();
-}
-
-async function overlayGuides(img, sheet) {
-  const idx = await kit.index();
-  const d = img.data, n = img.width * img.height;
-  const over = (i, r, g, b, a) => {
-    if (!a) return;
-    const t = a / 255;
-    d[i * 4] = Math.round(r * t + d[i * 4] * (1 - t)); d[i * 4 + 1] = Math.round(g * t + d[i * 4 + 1] * (1 - t)); d[i * 4 + 2] = Math.round(b * t + d[i * 4 + 2] * (1 - t));
-  };
-  const gs = await kit.layer(sheet, 'g-shading'), gk = await kit.layer(sheet, 'g-keep'), go = await kit.layer(sheet, 'g-outlines'), gn = await kit.layer(sheet, 'g-names');
-  for (let i = 0; i < n; i++) {
-    over(i, 0, 0, 0, gs.data[i]);
-    const k = gk.data[i];
-    if (k) { const c = k === 1 ? idx.keepRed : idx.keepGrey; over(i, c[0], c[1], c[2], c[3]); }
-    over(i, go.data[i * 4], go.data[i * 4 + 1], go.data[i * 4 + 2], go.data[i * 4 + 3]);
-    over(i, gn.data[i * 4], gn.data[i * 4 + 1], gn.data[i * 4 + 2], gn.data[i * 4 + 3]);
-  }
 }
 
 post('ready', { sheets: SHEETS.map((s) => ({ id: s.id, label: s.label })) });
