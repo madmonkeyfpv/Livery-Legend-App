@@ -12,7 +12,7 @@ const LEN = 37.57;                 // fuselage length
 const FIN = { x0: 28.101, sx: 0.00415, sz: 0.0040, rootRow: 1895 };
 const FIN_ROOT_Z = 4.028;
 const FIN_H = 9.84 - FIN_ROOT_Z;
-const GROUND = -2.0;               // the ground, below the keel
+const GROUND = -1.73;              // the ground, below the keel (Airbus: keel 1.73 m up at MRW)
 
 // ------------------------------------------------------------------ outline
 
@@ -55,7 +55,7 @@ const BOT = curve([[0, 1.345], [0.03, 1.19], [0.07, 1.1], [0.15, 0.952], [0.29, 
   [37, 2.74], [37.3, 2.8], [37.45, 2.9], [37.57, 2.95]]);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // the belly fairing bulges below the keel around the wing box
-const FAIRING = (x) => 0.36 * smooth(10.2, 13.2, x) * (1 - smooth(19.8, 22.8, x));
+const FAIRING = (x) => 0.1 * smooth(10.6, 12.6, x) * (1 - smooth(19.6, 21.8, x));
 
 // Ahead of the wing the kit's layout bends: lines that run level along the aircraft curve up
 // toward the nose on the sheet (the kit's guide lines show it). For each distance from the nose
@@ -81,24 +81,49 @@ function noseRow(fromNose, y) {
   return ys[j] + (ys[j + 1] - ys[j]) * (y - rows[j]) / (rows[j + 1] - rows[j]);
 }
 
-// wing: low, swept, with dihedral; y is the distance out from the fuselage centreline
+// Wing, engines and undercarriage follow Airbus's side views (Aircraft Characteristics, figures
+// 2-2-0 for the A320-200 with sharklets and for the A320neo) and its ground clearances (2-3-0).
+
+// wing: low, swept, with dihedral; y is the distance out from the fuselage centreline. Seen from
+// the side its leading edge comes out of the fairing 1.3 m above the keel and rises to 2.6 m at
+// the tip, 20.7 m from the nose.
 const WING = {
   y0: 1.98, y1: 17.05,
-  le: (y) => 12.4 + (y - 1.98) * 0.521,
-  te: (y) => (y < 6.4 ? 18.9 : 18.9 + (y - 6.4) * 0.268),
-  zc: (y) => 0.42 + (y - 1.98) * 0.089,
+  le: (y) => 12.4 + (y - 1.98) * 0.548,
+  te: (y) => (y < 6.4 ? 18.9 : 18.9 + (y - 6.4) * 0.282),
+  zc: (y) => 1.2 + (y - 1.98) * 0.0805,
   th: (y, c) => c * (0.152 - 0.045 * (y - 1.98) / 15.07),
 };
+const SHARKLET_TOP = 4.98;         // above the keel (ground clearance 6.71 m)
 
+// The belly fairing bulges out round the wing box and shows from the side.
+const BELLY_FAIRING = [[10.65, 0.93], [10.8, 1.3], [11.1, 1.57], [11.48, 1.7], [12.4, 1.78], [13.4, 1.81], [15, 1.72],
+  [18.08, 1.37], [19.77, 1.27], [21.25, 0.98], [21.9, 0.59], [21.85, 0.44], [20.76, 0.1], [19.77, -0.03], [18, -0.06],
+  [14, -0.04], [11.56, 0.17], [10.92, 0.39], [10.7, 0.65]];
+
+// Nacelles (fan cowl from front to front + len, round about centre cy, narrowing to lipTo at the
+// back), exhaust cores and plugs, and the pylons, traced from Airbus's drawings; the lowest point
+// matches the ground clearance tables (CFM56 0.58 m, LEAP 0.46 m). Airbus has no side view of the
+// IAE V2500's nacelle: it is drawn as the long duct it is, sized to the engine's dimensions and
+// its 0.76 m ground clearance.
 const ENGINES = {
-  a320_engines_cfm: { front: 10.15, len: 3.55, r: 1.08, cy: -0.42, lipTo: 0.8, core: { len: 0.8, r0: 0.56, r1: 0.4 }, plug: 0.5 },
-  a320_engines_iae: { front: 9.75, len: 4.95, r: 1.05, cy: -0.42, lipTo: 0.6, core: null, plug: 0.38 },
-  a320_engines_leap: { front: 9.7, len: 3.95, r: 1.2, cy: -0.38, lipTo: 0.78, core: { len: 0.95, r0: 0.62, r1: 0.44 }, plug: 0.55 },
+  a320_engines_cfm: {
+    front: 11.72, len: 3.2, r: 1.1, cy: 0.03, lipTo: 0.77, taper: 0.5, core: { len: 1.18, r0: 0.58, r1: 0.39 }, plug: 0.3,
+    pylon: [[12.15, 1.08], [15, 1.47], [18.67, 1.37], [17.25, 0.47], [16.1, 0.47], [14.95, 0.62], [14, 0.95]],
+  },
+  a320_engines_iae: {
+    front: 11.6, len: 4.6, r: 1.0, cy: 0.03, lipTo: 0.6, taper: 0.55, core: null, plug: 0.35,
+    pylon: [[12.1, 1.0], [15, 1.47], [18.5, 1.37], [17.3, 0.72], [16.2, 0.62], [14.5, 0.95]],
+  },
+  a320_engines_leap: {
+    front: 11.35, len: 3.53, r: 1.37, cy: 0.07, lipTo: 0.78, taper: 0.45, core: { len: 0.82, r0: 0.61, r1: 0.36 }, plug: 0.67,
+    pylon: [[12.46, 1.42], [14.8, 1.62], [17.93, 1.35], [16.79, 0.29], [15.7, 0.2], [14.88, 0.5], [14.2, 1.15]],
+  },
 };
-const CANOES = [3.3, 8.9, 12.3];  // flap track fairings, out from the centreline
+const CANOES = [4.2, 8.5, 12.5];   // flap track fairings, out from the centreline (bottoms 0.9, 1.3, 1.7 m)
 const ENGINE_Y = 5.75;             // engine and pylon, out from the centreline
-const MAIN_GEAR = { x: 17.7, y: 3.8, r: 0.585 };
-const NOSE_GEAR = { x: 5.05, r: 0.38 };
+const MAIN_GEAR = { x: 17.71, y: 3.8, r: 0.59 };
+const NOSE_GEAR = { x: 5.07, r: 0.385 };
 
 // ------------------------------------------------------------------ the sheets
 
@@ -423,6 +448,14 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
     ctx.fill();
   }
 
+  // ---- the belly fairing round the wing box, in the belly colour
+  if (fus) {
+    poly(BELLY_FAIRING, vgrad(1.8, -0.06, [[0, rgb(belly, 1.0)], [0.55, rgb(belly, 0.86)], [1, rgb(belly, 0.62)]]));
+    ctx.strokeStyle = rgb(belly, 0.62);
+    ctx.lineWidth = Math.max(0.6, 0.015 * s);
+    ctx.stroke();
+  }
+
   // ---- wing, seen from the side: each spanwise section is a thin airfoil, the tip nearest
   const naca = (x) => 5 * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1015 * x ** 4);
   const wingPart = (ya, yb) => {
@@ -437,63 +470,67 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
       for (const fy of CANOES) if (Math.abs(y - fy) < 0.06) {
         const a = le + 0.62 * c, b = te + 0.7, lo = zc - th * 0.3;
         const cp = [];
-        for (let i = 0; i <= 12; i++) { const t = i / 12; cp.push([a + (b - a) * t, lo - 0.24 * Math.sin(Math.PI * Math.pow(t, 0.75))]); }
+        for (let i = 0; i <= 12; i++) { const t = i / 12; cp.push([a + (b - a) * t, lo - 0.26 * Math.sin(Math.PI * Math.pow(t, 0.75))]); }
         cp.push([b, lo + 0.05], [a, lo + 0.05]);
-        poly(cp, vgrad(lo, lo - 0.24, [[0, rgb(wingCol, 0.66)], [1, rgb(wingCol, 0.4)]]));
+        poly(cp, vgrad(lo, lo - 0.26, [[0, rgb(wingCol, 0.66)], [1, rgb(wingCol, 0.4)]]));
       }
     }
   };
   wingPart(WING.y0, MAIN_GEAR.y);
 
-  // ---- main gear (under the wing box) and nose gear
-  const gear = (x, r, topZ, drag) => {
+  // ---- undercarriage, as Airbus draws it
+  const tyre = (x, r) => {
     const zc = GROUND + r;
-    // strut and oleo
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#6b7177'; ctx.lineWidth = Math.max(2, 0.2 * s);
-    ctx.beginPath(); ctx.moveTo(X(x - 0.12), Y(topZ)); ctx.lineTo(X(x - 0.03), Y(zc + r * 0.9)); ctx.stroke();
-    ctx.strokeStyle = '#c9ced3'; ctx.lineWidth = Math.max(1.5, 0.12 * s);
-    ctx.beginPath(); ctx.moveTo(X(x - 0.05), Y(zc + r * 1.25)); ctx.lineTo(X(x), Y(zc)); ctx.stroke();
-    if (drag) {
-      ctx.strokeStyle = '#596066'; ctx.lineWidth = Math.max(1.2, 0.09 * s);
-      ctx.beginPath(); ctx.moveTo(X(x - drag), Y(topZ + 0.05)); ctx.lineTo(X(x - 0.08), Y(zc + r * 1.6)); ctx.stroke();
-    }
-    // tyre and hub
     ctx.fillStyle = '#1b1d1f';
     ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#2c2f32';
-    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.86, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.88, 0, Math.PI * 2); ctx.fill();
     const hg = ctx.createRadialGradient(X(x) - r * s * 0.15, Y(zc) - r * s * 0.15, 1, X(x), Y(zc), r * s * 0.55);
     hg.addColorStop(0, '#d5d9dc'); hg.addColorStop(1, '#7d8489');
     ctx.fillStyle = hg;
-    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.52, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#4a5055';
     ctx.beginPath(); ctx.arc(X(x), Y(zc), r * s * 0.16, 0, Math.PI * 2); ctx.fill();
   };
+  const strut = (pts, w, col) => {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.2, w * s);
+    ctx.beginPath();
+    pts.forEach(([x, z], i) => (i ? ctx.lineTo(X(x), Y(z)) : ctx.moveTo(X(x), Y(z))));
+    ctx.stroke();
+  };
+  const metalV = (z0, z1) => vgrad(z0, z1, [[0, '#d4d8db'], [1, '#8d9499']]);
   {
-    // main gear leg door, in the belly colour
-    const x = MAIN_GEAR.x;
-    poly([[x + 0.05, -0.32], [x + 0.62, -0.32], [x + 0.5, -1.0], [x + 0.08, -1.0]], vgrad(-0.32, -1.0, [[0, rgb(belly, 0.92)], [1, rgb(belly, 0.72)]]));
-    gear(x, MAIN_GEAR.r, -0.3, 0.85);
-    // nose gear and its doors
-    const nx = NOSE_GEAR.x, nz = BOT(nx);
-    gear(nx, NOSE_GEAR.r, nz + 0.02, 0);
-    poly([[nx - 0.95, nz + 0.02], [nx - 0.88, nz + 0.02], [nx - 0.9, nz - 0.62], [nx - 0.97, nz - 0.6]], rgb(belly, 0.8));
+    // main gear: the leg behind its big fairing door, which reaches down to just above the tyre
+    const x = MAIN_GEAR.x, dx = x - 17.83;            // the drawing's wheel sits at 17.83 m
+    strut([[17.92 + dx, 0.3], [17.86 + dx, -1.05]], 0.16, '#9aa1a6');
+    tyre(x, MAIN_GEAR.r);
+    strut([[17.84 + dx, -0.5], [17.83 + dx, GROUND + MAIN_GEAR.r]], 0.1, '#c9ced3');
+    const door = [[16.76, 0.3], [16.76, -0.03], [16.86, -0.09], [17.48, -0.21], [17.6, -0.3], [17.62, -0.55],
+      [17.88, -0.49], [17.98, -0.4], [17.93, 0.3]].map(([px, pz]) => [px + dx, pz]);
+    poly(door, vgrad(0.3, -0.55, [[0, rgb(belly, 0.95)], [1, rgb(belly, 0.7)]]));
+    ctx.strokeStyle = rgb(belly, 0.55); ctx.lineWidth = Math.max(0.6, 0.015 * s); ctx.stroke();
+
+    // nose gear: the door box at the top, a raked leg, the drag brace running forward to the keel
+    const nx = NOSE_GEAR.x, ndx = nx - 5.21;           // the drawing's wheel sits at 5.21 m
+    const n = (px, pz) => [px + ndx, pz];
+    strut([n(4.76, 0), n(5.2, -0.6)], 0.07, '#6b7177');
+    poly([n(5.27, -0.3), n(5.41, -0.3), n(5.38, -0.75), n(5.33, -1.02), n(5.24, -1.02), n(5.2, -0.62)], metalV(-0.3, -1.02));
+    strut([n(5.24, -1.0), n(5.21, GROUND + NOSE_GEAR.r)], 0.08, '#c9ced3');
+    strut([n(5.02, -0.82), n(5.2, -0.86)], 0.05, '#6b7177');
+    strut([n(5.38, -0.86), n(5.62, -0.9)], 0.05, '#6b7177');
+    tyre(nx, NOSE_GEAR.r);
+    const bz = BOT(nx);
+    poly([n(5.13, bz), n(5.52, bz), n(5.6, bz - 0.1), n(5.6, -0.3), n(5.13, -0.3)], vgrad(bz, -0.3, [[0, rgb(belly, 0.9)], [1, rgb(belly, 0.7)]]));
+    poly([n(5.6, -0.2), n(5.68, -0.22), n(5.68, -0.55), n(5.46, -0.42)], rgb(belly, 0.72));
     ctx.fillStyle = '#f6f3e6';
-    ctx.beginPath(); ctx.arc(X(nx - 0.12), Y(nz - 0.55), Math.max(1.2, 0.06 * s), 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(X(nx + 0.02), Y(-0.86), Math.max(1.2, 0.05 * s), 0, Math.PI * 2); ctx.fill();
   }
 
   wingPart(MAIN_GEAR.y, ENGINE_Y);
 
   // ---- pylon
-  {
-    const f = E.front, L = E.len, topZ = E.cy + E.r;
-    const wz = WING.zc(ENGINE_Y) - WING.th(ENGINE_Y, WING.te(ENGINE_Y) - WING.le(ENGINE_Y)) * 0.25;
-    const back = f + L + (E.core ? E.core.len * 0.7 : 0.2);
-    poly([[f + 0.3 * L, topZ - 0.06], [f + 0.42 * L, topZ + 0.32], [WING.le(ENGINE_Y) - 0.4, wz + 0.05], [17.4, wz + 0.12],
-      [18.4, E.cy + E.r * 0.55], [back, E.cy + (E.core ? E.core.r0 * 0.9 : E.r * 0.6)], [f + 0.62 * L, topZ - 0.06]],
-    vgrad(wz + 0.1, topZ - 0.06, [[0, rgb(pylonCol, 0.98, 6)], [1, rgb(pylonCol, 0.78)]]));
-  }
+  poly(E.pylon, vgrad(1.6, 0.2, [[0, rgb(pylonCol, 0.98, 6)], [1, rgb(pylonCol, 0.74)]]));
 
   // ---- engine: exhaust core and plug, the textured nacelle, the inlet lip
   {
@@ -512,7 +549,7 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
       // the outer side is the top half of each engine strip (left engine: strip 1, inlet on the left)
       const rowTop = flip ? 1229 : 0, rowBot = rowTop + 614, colStart = 128, colEnd = 3700;
       const radius = (xn) => E.r * (xn < 0.07 ? 0.9 + 0.1 * Math.sin((xn / 0.07) * Math.PI / 2)
-        : xn > 0.62 ? 1 - (1 - E.lipTo) * ((xn - 0.62) / 0.38) ** 1.4 : 1);
+        : xn > E.taper ? 1 - (1 - E.lipTo) * ((xn - E.taper) / (1 - E.taper)) ** 1.4 : 1);
       layer((put) => {
         const pa = Math.floor(Math.min(X(f), X(f + L))), pb = Math.ceil(Math.max(X(f), X(f + L)));
         for (let px = pa; px <= pb; px++) {
@@ -552,7 +589,7 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
     // right view: the right wingtip's first shape, which leans the other way
     // only the winglet itself: the sheet's shape runs on into the wingtip's top below it
     const rect = flip ? { x: 2040, y: 3060, w: 1000, h: 780 } : { x: 0, y: 3060, w: 1000, h: 780 };
-    const xa = tipLE - 0.05, xb = tipLE + 2.65, za = zt + 2.3, zb = zt + 0.02;
+    const xa = tipLE - 0.05, xb = tipLE + 2.4, za = SHARKLET_TOP, zb = zt + 0.05;
     if (wings) layer((put) => {
       const k = wings.size / KIT;
       const pa = Math.floor(Math.min(X(xa), X(xb))), pb = Math.ceil(Math.max(X(xa), X(xb)));
