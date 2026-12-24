@@ -37,13 +37,37 @@ function curve(pts) {
 
 // crown and keel: a drooped nose, a level crown that runs on under the fin, and the A320's
 // swept-up tail cone ending in the APU exhaust
-const TOP = curve([[0, 1.55], [0.3, 2.1], [0.7, 2.55], [1.2, 2.93], [1.9, 3.3], [2.7, 3.62], [3.5, 3.88], [4.4, 4.05],
+const TOP = curve([[0, 1.55], [0.3, 2.15], [0.7, 2.62], [1.2, 3.0], [1.9, 3.38], [2.7, 3.7], [3.5, 3.93], [4.4, 4.07],
   [5.5, 4.13], [6.6, 4.14], [28, 4.14], [31, 4.11], [34, 4.03], [35.8, 3.93], [36.8, 3.76], [37.57, 3.46]]);
 const BOT = curve([[0, 1.55], [0.3, 1.04], [0.7, 0.68], [1.3, 0.36], [2.3, 0.13], [3.5, 0.02], [4.6, 0], [22.3, 0],
   [24.3, 0.14], [26.5, 0.5], [29, 1.05], [31.5, 1.65], [34, 2.27], [36, 2.78], [37.57, 3.08]]);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // the belly fairing bulges below the keel around the wing box
 const FAIRING = (x) => 0.36 * smooth(10.2, 13.2, x) * (1 - smooth(19.8, 22.8, x));
+
+// Ahead of the wing the kit's layout bends: lines that run level along the aircraft curve up
+// toward the nose on the sheet (the kit's guide lines show it). For each distance from the nose
+// (kit px) this gives where the sheet has the lines that lie at rows 84, 290, 545 and 847 of the
+// straight part of a strip, so a row read as if the strip were straight can be moved onto them.
+const NOSE_ROWS = [84, 290, 545, 847];
+const NOSE_BEND = [
+  [500, 79.5, 165.6, 370.5, 817], [600, 72, 163.3, 380.5, 817], [700, 67, 162.7, 387.5, 817],
+  [800, 64, 162.3, 396, 817], [900, 64, 168, 415, 817], [1000, 67, 195, 447, 817.5],
+  [1100, 72.5, 228, 485.5, 831], [1200, 78.5, 265, 518.5, 840.5], [1300, 82.5, 282.5, 537.5, 845.5],
+  [1400, 84.5, 289.5, 544.5, 847], [1500, 84.5, 290.5, 545.5, 847.5],
+];
+function noseRow(fromNose, y) {
+  if (fromNose >= 1500) return y;
+  const k = Math.max(500, fromNose);
+  let i = 0;
+  while (NOSE_BEND[i + 1][0] < k) i++;
+  const A = NOSE_BEND[i], B = NOSE_BEND[i + 1], f = (k - A[0]) / (B[0] - A[0]);
+  const ys = [0, ...NOSE_ROWS.map((_, j) => A[j + 1] + (B[j + 1] - A[j + 1]) * f), 921];
+  const rows = [0, ...NOSE_ROWS, 921];
+  let j = 0;
+  while (j < rows.length - 2 && y > rows[j + 1]) j++;
+  return ys[j] + (ys[j + 1] - ys[j]) * (y - rows[j]) / (rows[j + 1] - rows[j]);
+}
 
 // wing: low, swept, with dihedral; y is the distance out from the fuselage centreline
 const WING = {
@@ -302,7 +326,7 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
             const t = Math.min(1, Math.max(0, (py + 0.5 - yt) / (yb - yt)));
             const v = Math.acos(1 - 2 * t) / Math.PI;    // crown 0 .. keel 1, as seen from the side
             theta = Math.PI * v;
-            const ky = sy0 + v * (strip - 1);
+            const ky = sy0 + noseRow(flip ? KIT - sx : sx, v * (strip - 1));
             const tx = sx * k, ty = ky * k;
             const zc = fus.z ? fus.z[((ty | 0) * S + (tx | 0)) * 4] & 3 : 1;
             const root = ROOTS.some(([ax, ay, bx, by]) => sx >= ax && sx <= bx && ky >= ay && ky <= by);
@@ -354,18 +378,24 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
     });
   }
 
-  // ---- cockpit windows: windscreen, sliding window and aft window, the A320's black band
+  // ---- cockpit windows, as the A320 shows them from the side: the windscreen's side panel with its
+  // raked front edge, the sliding window, and the smaller aft window whose posts lean forward and
+  // whose top aft corner is cut off. All three sit on one sill, well below the crown.
   if (fus) {
-    const sill = (x) => 2.78 + (x - 1.5) * 0.18, head = (x) => TOP(x) - 0.16;
-    const pane = (x0, x1, front, back) => {
-      const pts = [[x0 + front, head(x0 + front)]];
-      for (let x = x0 + front; x <= x1 - back; x += 0.05) pts.push([x, head(x)]);
-      pts.push([x1 - back, head(x1 - back)], [x1, sill(x1)], [x0, sill(x0)]);
-      poly(pts, vgrad(head(x0) + 0.05, sill(x0), [[0, '#2e3c47'], [0.35, '#18212a'], [1, '#0f151b']]));
-    };
-    pane(1.5, 2.12, 0.4, 0);       // windscreen, its front edge raked back
-    pane(2.2, 2.78, 0, 0);         // sliding window
-    pane(2.86, 3.36, 0, 0.2);      // aft window, narrowing to the top
+    const sill = (x) => 2.7 + (x - 1.8) * 0.02;
+    const panes = [
+      [[1.8, sill(1.8)], [2.13, 3.15], [2.5, 3.19], [2.47, sill(2.47)]],
+      [[2.57, sill(2.57)], [2.6, 3.2], [3.0, 3.22], [3.08, sill(3.08)]],
+      [[3.18, sill(3.18)], [3.11, 3.23], [3.38, 3.23], [3.5, 3.12], [3.55, sill(3.55)]],
+    ];
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1, 0.045 * s);
+    for (const pts of panes) {
+      const g = vgrad(3.23, sill(pts[0][0]), [[0, '#3a4954'], [0.4, '#1a232b'], [1, '#0c1116']]);
+      poly(pts, g);
+      ctx.strokeStyle = g;
+      ctx.stroke();
+    }
   }
 
   // ---- APU exhaust at the tail cone's tip
