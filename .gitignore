@@ -2,3 +2,8 @@ node_modules
 dist
 *.log
 .DS_Store
+# official paint kit checkout and the assets derived from it (tools/build_kit_assets.py)
+.kit/
+app/kit/
+# scratch space for building the lookup maps (tools/remap)
+.work/

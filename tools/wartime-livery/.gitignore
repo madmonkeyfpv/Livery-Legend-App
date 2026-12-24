@@ -1,0 +1,5 @@
+out/
+_tmp.html
+_r.html
+_t_*.svg
+__pycache__/
