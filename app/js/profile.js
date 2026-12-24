@@ -7,8 +7,11 @@ import { pushPull, connectedComponents } from './convert.js';
 
 const KIT = 4096;
 const LEN = 37.57;                 // fuselage length
-const FIN_H = 5.9;                 // fin height above its root
-const FIN_ROOT_Z = 3.98;           // the fin's root line on the tail
+// The tail sheet's fin (kit px) placed on Airbus's fin: its root row (1895) on the crown at 4.03 m,
+// its tip row (442) at 9.84 m, its leading and trailing edges within 0.1 m of the drawing's.
+const FIN = { x0: 28.101, sx: 0.00415, sz: 0.0040, rootRow: 1895 };
+const FIN_ROOT_Z = 4.028;
+const FIN_H = 9.84 - FIN_ROOT_Z;
 const GROUND = -2.0;               // the ground, below the keel
 
 // ------------------------------------------------------------------ outline
@@ -35,18 +38,21 @@ function curve(pts) {
   };
 }
 
-// crown and keel: the nose as Airbus draws it (Aircraft Characteristics, figure 2-2-0: a low, round
-// tip and the crown sweeping down to it, steepest over the windscreen), a level crown that runs on
-// under the fin, and the swept-up tail cone ending in the APU exhaust
+// crown and keel, traced from Airbus's side view (Aircraft Characteristics, figure 2-2-0): a low,
+// round nose with the crown sweeping down to it, steepest over the windscreen; a level crown that
+// runs on under the fin; and the tail cone, whose underside sweeps up from 26 m to the APU exhaust,
+// cut off upright at 37.57 m
 const TOP = curve([[0, 1.345], [0.03, 1.5], [0.07, 1.59], [0.15, 1.736], [0.29, 1.884], [0.44, 2.0], [0.59, 2.109],
   [0.74, 2.198], [0.88, 2.276], [1.03, 2.345], [1.18, 2.404], [1.32, 2.472], [1.47, 2.61], [1.62, 2.757], [1.77, 2.914],
   [1.91, 3.051], [2.06, 3.179], [2.21, 3.277], [2.35, 3.365], [2.5, 3.434], [2.8, 3.561], [3.09, 3.669], [3.38, 3.767],
   [3.68, 3.855], [3.97, 3.924], [4.27, 3.983], [4.56, 4.032], [4.86, 4.071], [5.15, 4.101], [5.44, 4.12], [5.74, 4.13],
-  [6.6, 4.14], [28, 4.14], [31, 4.11], [34, 4.03], [35.8, 3.93], [36.8, 3.76], [37.57, 3.46]]);
+  [6.6, 4.14], [28, 4.14], [30, 4.1], [32, 4.04], [34, 3.96], [35, 3.9], [35.9, 3.82], [36.35, 3.76], [37, 3.67],
+  [37.3, 3.61], [37.45, 3.55], [37.57, 3.47]]);
 const BOT = curve([[0, 1.345], [0.03, 1.19], [0.07, 1.1], [0.15, 0.952], [0.29, 0.804], [0.44, 0.706], [0.59, 0.628],
   [0.74, 0.559], [0.88, 0.5], [1.03, 0.451], [1.18, 0.402], [1.32, 0.353], [1.62, 0.275], [1.91, 0.206], [2.21, 0.147],
-  [2.5, 0.108], [2.8, 0.069], [3.09, 0.039], [3.38, 0.02], [3.68, 0.003], [4, 0], [22.3, 0],
-  [24.3, 0.14], [26.5, 0.5], [29, 1.05], [31.5, 1.65], [34, 2.27], [36, 2.78], [37.57, 3.08]]);
+  [2.5, 0.108], [2.8, 0.069], [3.09, 0.039], [3.38, 0.02], [3.68, 0.003], [4, 0], [23, 0],
+  [24, 0.06], [25, 0.11], [26, 0.16], [27, 0.27], [28, 0.43], [29, 0.64], [30, 0.86], [32, 1.285], [34, 1.88], [36, 2.37],
+  [37, 2.74], [37.3, 2.8], [37.45, 2.9], [37.57, 2.95]]);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // the belly fairing bulges below the keel around the wing box
 const FAIRING = (x) => 0.36 * smooth(10.2, 13.2, x) * (1 - smooth(19.8, 22.8, x));
@@ -284,16 +290,16 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
 
   // ---- fin (behind the fuselage): the tail sheet's fin, root on the tail's crown line
   if (tail) layer((put) => {
-    const k = tail.size / KIT, mpp = FIN_H / (1895 - 442), rootTE = 36.05;
-    const xA = rootTE + (59 - 1786) * mpp, xB = rootTE + (2047 - 1786) * mpp;
+    const k = tail.size / KIT;
+    const xA = FIN.x0 + 59 * FIN.sx, xB = FIN.x0 + 2047 * FIN.sx;
     const p0 = Math.floor(Math.min(X(xA), X(xB))), p1 = Math.ceil(Math.max(X(xA), X(xB)));
     for (let py = Math.floor(Y(top)); py < Y(FIN_ROOT_Z - 0.6); py++) {
       const z = (groundY - py - 0.5) / s + GROUND;
-      const ky = 1895 - (z - FIN_ROOT_Z) / mpp;
+      const ky = FIN.rootRow - (z - FIN_ROOT_Z) / FIN.sz;
       if (ky < 400 || ky > 2080) continue;
       const shade = 0.9 + 0.1 * Math.min(1, (z - FIN_ROOT_Z) / FIN_H);
       for (let px = p0; px <= p1; px++) {
-        let kx = 1786 + (M(px + 0.5) - rootTE) / mpp;
+        let kx = (M(px + 0.5) - FIN.x0) / FIN.sx;
         if (kx < 0 || kx >= 2048) continue;
         if (flip) kx = 4095 - kx;               // the right fin is the mirror image
         sample(tail, kx * k, ky * k, tmp);
@@ -332,18 +338,19 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
             const t = Math.min(1, Math.max(0, (py + 0.5 - yt) / (yb - yt)));
             const v = Math.acos(1 - 2 * t) / Math.PI;    // crown 0 .. keel 1, as seen from the side
             theta = Math.PI * v;
-            const ky = sy0 + noseRow(flip ? KIT - sx : sx, v * (strip - 1));
+            const ky = sy0 + (u < 0.5 ? noseRow(flip ? KIT - sx : sx, v * (strip - 1)) : v * (strip - 1));
             const tx = sx * k, ty = ky * k;
             const zc = fus.z ? fus.z[((ty | 0) * S + (tx | 0)) * 4] & 3 : 1;
-            const root = ROOTS.some(([ax, ay, bx, by]) => sx >= ax && sx <= bx && ky >= ay && ky <= by);
-            if (root && zc >= 2) {
-              // the tailplane's root covers this
-              const L = lighting(theta < 1.6 ? 0.6 : 2.2);
-              const c = htp.map((q) => q * L.shade);
-              put(px, py, c[0], c[1], c[2], a);
-              continue;
-            }
-            if (zc === 3 || zc === 0) {
+            const root = ROOTS.find(([ax, ay, bx, by]) => sx >= ax && sx <= bx && ky >= ay && ky <= by);
+            if (root && zc !== 1) {
+              // the tailplane's root covers this on the model: carry on the paint from just above
+              // and below it (the tailplane itself is drawn over it later)
+              const f = (ky - root[1]) / (root[3] - root[1]);
+              sample(fus, tx, (root[1] - 8) * k, tmp);
+              r = tmp[0] * (1 - f); g = tmp[1] * (1 - f); b = tmp[2] * (1 - f);
+              sample(fus, tx, (root[3] + 8) * k, tmp);
+              r += tmp[0] * f; g += tmp[1] * f; b += tmp[2] * f;
+            } else if (zc === 3 || zc === 0) {
               // hidden by the wing-root fairing on the model: the fairing shows here
               [r, g, b] = belly;
             } else {
@@ -367,20 +374,6 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
           put(px, py, Math.min(255, r), Math.min(255, g), Math.min(255, b), a);
         }
       }
-      // the near tailplane, seen edge-on, running on from its root
-      const rootLE = 33.2, tipTE = 37.45;
-      for (let m = rootLE; m <= tipTE; m += 0.5 / s) {
-        const zt = TOP(m), zb = BOT(m);
-        const zc = zb + 0.53 * (zt - zb) + (m - rootLE) * 0.1;
-        const span = Math.min(1, (m - rootLE) / (tipTE - rootLE));
-        const th = (0.34 - 0.24 * span) * (m < rootLE + 0.6 ? (m - rootLE) / 0.6 : 1);
-        const px = Math.round(X(m));
-        for (let py = Math.floor(Y(zc + th * 0.55)); py <= Math.ceil(Y(zc - th * 0.45)); py++) {
-          const above = (groundY - py) / s + GROUND > zc;
-          const sh = above ? 1.04 : 0.8;
-          put(px, py, Math.min(255, htp[0] * sh), Math.min(255, htp[1] * sh), Math.min(255, htp[2] * sh));
-        }
-      }
     });
   }
 
@@ -402,6 +395,19 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
       ctx.strokeStyle = g;
       ctx.stroke();
     }
+  }
+
+  // ---- the near tailplane, seen edge-on as Airbus draws it: a slim wedge from its root, rising with
+  // the dihedral to the tip
+  if (fus) {
+    const up = [[32.2, 2.94], [33.5, 3.1], [34.8, 3.29], [35.85, 3.53], [36.9, 3.56]];
+    const lo = [[37.02, 3.52], [36.4, 3.35], [35.6, 3.02], [34.3, 2.8], [33.5, 2.74], [32.8, 2.78]];
+    poly([...up, ...lo], vgrad(3.56, 2.74, [[0, rgb(htp, 1.04)], [0.45, rgb(htp, 0.9)], [1, rgb(htp, 0.66)]]));
+    ctx.strokeStyle = rgb(htp, 0.55);
+    ctx.lineWidth = Math.max(0.6, 0.015 * s);
+    ctx.beginPath();
+    [...up, ...lo, up[0]].forEach(([x, z], i) => (i ? ctx.lineTo(X(x), Y(z)) : ctx.moveTo(X(x), Y(z))));
+    ctx.stroke();
   }
 
   // ---- APU exhaust at the tail cone's tip
