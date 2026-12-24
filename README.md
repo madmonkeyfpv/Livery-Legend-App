@@ -47,6 +47,33 @@ and shows each sheet before and after with the kit's guides on top.
 What it cannot do: convert a livery painted for another aircraft model's UV layout. Paint those
 on the kit's templates first.
 
+## Liveries made for other A320s
+
+Drop a **Fenix A320** livery (the zip or its Community folder) or an **MSFS 2024 A320neo** (Asobo) livery
+package and Livery Legend rebuilds it onto the NVAN sheets, reading the name, registration and SELCAL from
+its `aircraft.cfg`. A pack with several liveries becomes several NVAN liveries.
+
+- **Fenix A320**: the fuselage and fin are carried across texel by texel through lookup maps baked from the
+  NVAN model (`app/remap/`, see `tools/remap/README.md`); the registration is painted on, so
+  `registrationPaint` is set. Wings take the Fenix wing colour, all three engine sheets the cowling colour,
+  and the tailplane the wing colour.
+- **MSFS A320neo**: the fin is carried across; wings and engines are coloured from the package. Its fuselage
+  cannot be: Asobo cut it into many small pieces and the 3D model that places them is not published.
+  Paint `a320_fuselage` on the NVAN template and add it to the same livery.
+
+Without the browser:
+
+```
+npm run convert -- "<livery.zip or folder>" "<output folder>"
+```
+
+## Windows app
+
+`npm run exe` builds `dist/LiveryLegend.exe`: one file with the whole app inside (paint kit and lookup maps
+included; run `npm run kit` first). It serves the app on this computer only and opens it in its own Edge
+window; closing the window quits. It needs nothing installed beyond Windows 10 or 11, and is built with the
+C# compiler that ships with Windows (`windows/LiveryLegend.cs`).
+
 ## Running it
 
 The app is plain HTML and JavaScript modules in [`app/`](app) with no build step. It needs the

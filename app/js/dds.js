@@ -1,11 +1,13 @@
 // DDS reader: BC1 (DXT1), BC2 (DXT3), BC3 (DXT5), BC7 and uncompressed 32/24-bit, top mip only.
+// maxSize: block-compressed pictures larger than this are averaged down by 2 or 4 while decoding,
+// so an 8192² texture never needs 256 MB at full size.
 // BC7 tables are the standard ones from the D3D11 specification.
 
 export function isDDS(b) {
   return b.length > 128 && b[0] === 0x44 && b[1] === 0x44 && b[2] === 0x53 && b[3] === 0x20;
 }
 
-export function decodeDDS(b) {
+export function decodeDDS(b, { maxSize = 0 } = {}) {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const height = dv.getUint32(12, true), width = dv.getUint32(16, true);
   const pfFlags = dv.getUint32(80, true);
@@ -27,6 +29,9 @@ export function decodeDDS(b) {
     const rm = dv.getUint32(92, true), gm = dv.getUint32(96, true), bm = dv.getUint32(100, true), am = (pfFlags & 1) ? dv.getUint32(104, true) : 0;
     return decodeMasked(b, p, width, height, bits, rm, gm, bm, am);
   }
+  let f = 1;
+  if (maxSize && fmt !== 'rgba' && fmt !== 'bgra' && fmt !== 'bgrx') while (f < 4 && width / f > maxSize && (width / f) % 2 === 0 && (height / f) % 2 === 0) f *= 2;
+  if (f > 1) return decodeBlocksReduced(b, p, width, height, fmt, f);
   const out = new Uint8Array(width * height * 4);
   if (fmt === 'rgba' || fmt === 'bgra' || fmt === 'bgrx') {
     for (let i = 0; i < width * height; i++) {
@@ -53,6 +58,34 @@ export function decodeDDS(b) {
     }
   }
   return { width, height, channels: 4, data: out };
+}
+
+function decodeBlocksReduced(b, p, width, height, fmt, f) {
+  const W = width / f, H = height / f, n = f * f;
+  const out = new Uint8Array(W * H * 4);
+  const bw = Math.max(1, (width + 3) >> 2), bh = Math.max(1, (height + 3) >> 2);
+  const blockSize = fmt === 'bc1' ? 8 : 16;
+  const px = new Uint8Array(64);
+  const per = 4 / f; // output pixels per block side
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    const o = p + (by * bw + bx) * blockSize;
+    if (fmt === 'bc1') bc1(b, o, px, true);
+    else if (fmt === 'bc2') { bc1(b, o + 8, px, false); for (let i = 0; i < 16; i++) px[i * 4 + 3] = ((b[o + (i >> 1)] >> ((i & 1) * 4)) & 15) * 17; }
+    else if (fmt === 'bc3') { bc1(b, o + 8, px, false); bc3alpha(b, o, px); }
+    else bc7(b, o, px);
+    for (let oy = 0; oy < per; oy++) for (let ox = 0; ox < per; ox++) {
+      const X = bx * per + ox, Y = by * per + oy;
+      if (X >= W || Y >= H) continue;
+      let r = 0, g = 0, bl = 0, a = 0;
+      for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) {
+        const s = ((oy * f + j) * 4 + ox * f + i) * 4;
+        r += px[s]; g += px[s + 1]; bl += px[s + 2]; a += px[s + 3];
+      }
+      const d = (Y * W + X) * 4;
+      out[d] = (r + n / 2) / n; out[d + 1] = (g + n / 2) / n; out[d + 2] = (bl + n / 2) / n; out[d + 3] = (a + n / 2) / n;
+    }
+  }
+  return { width: W, height: H, channels: 4, data: out };
 }
 
 function decodeMasked(b, p, w, h, bits, rm, gm, bm, am) {

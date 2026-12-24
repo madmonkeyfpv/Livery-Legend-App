@@ -7,6 +7,15 @@ import { encodePNG } from './png.js';
 import { readZip, writeZip, isZip } from './zip.js';
 import { IMAGE_EXT } from './decode.js';
 import { parseLenientJSON, fromJSON, fromCfg, buildJSON, checkMeta, safeFileName, randomSelcal } from './meta.js';
+import { textureKey, detectLayout, selcalFromCfg, decodeSource, planSheets } from './simimport.js';
+import { decodeAny } from './decode.js';
+
+const remapBase = new URL('../remap/', import.meta.url);
+const loadMap = async (layoutId, file) => {
+  const r = await fetch(new URL(`${layoutId}/${file}`, remapBase));
+  if (!r.ok) throw new Error('Could not load the lookup map ' + file);
+  return new Uint8Array(await r.arrayBuffer());
+};
 
 const kitBase = new URL('../kit/', import.meta.url);
 const kit = createKit(async (name) => {
@@ -91,7 +100,8 @@ function group(entries) {
   };
   const groups = [];
   for (const [d, ims] of dirs) {
-    groups.push({ dir: d, images: ims, json: nearest(jsons.filter((j) => /nvan/i.test(j.path)), d) || nearest(jsons, d), cfg: nearest(cfgs, d) });
+    const layout = detectLayout(ims.map((im) => textureKey(im.path)));
+    groups.push({ dir: d, images: ims, layout, json: nearest(jsons.filter((j) => /nvan/i.test(j.path)), d) || nearest(jsons, d), cfg: nearest(cfgs, d) });
   }
   // a folder of metadata without pictures is still worth reporting
   if (!groups.length && jsons.length) groups.push({ dir: dirOf(jsons[0].path), images: [], json: jsons[0], cfg: nearest(cfgs, dirOf(jsons[0].path)) });
@@ -116,13 +126,22 @@ async function addGroup(g, options, preset) {
   const meta = { name: '', registration: '', selcal: '', registrationPaint: '' };
   const sources = [];
   if (g.cfg) {
-    try { Object.assign(meta, fromCfg(new TextDecoder().decode(await g.cfg.read()))); sources.push(baseOf(g.cfg.path)); } catch { /* ignore */ }
+    try {
+      const text = new TextDecoder().decode(await g.cfg.read());
+      Object.assign(meta, fromCfg(text));
+      const sc = selcalFromCfg(text);
+      if (sc) meta.selcal = sc;
+      if (meta.registration && !/[A-Z0-9]{2,}/i.test(meta.registration)) meta.registration = '';
+      sources.push(baseOf(g.cfg.path));
+    } catch { /* ignore */ }
   }
+  if (g.layout && g.layout.registrationPaint) meta.registrationPaint = g.layout.registrationPaint;
   if (g.json) {
     try { Object.assign(meta, fromJSON(parseLenientJSON(new TextDecoder().decode(await g.json.read())))); sources.push(baseOf(g.json.path)); }
     catch (err) { post('note', { text: `${baseOf(g.json.path)} is not valid JSON (${err.message}); fill in the details by hand` }); }
   }
-  const folderName = baseOf(g.dir) || '';
+  // an MSFS package's textures sit in TEXTURE.<name>: name the livery after the package instead
+  const folderName = (g.layout ? baseOf(dirOf(dirOf(g.dir))) : baseOf(g.dir)) || '';
   if (!meta.name && folderName && !/^(texture|textures|png|export|livery|liveries)$/i.test(folderName)) meta.name = folderName.replace(/[_]+/g, ' ');
   Object.assign(meta, preset || {});
   const generated = !meta.selcal;
@@ -130,14 +149,56 @@ async function addGroup(g, options, preset) {
   const L = { id, meta, items: new Map(), sources, selcalGenerated: generated };
   liveries.set(id, L);
   post('livery', { id, meta, sources, selcalGenerated: generated, dir: g.dir });
-  for (const im of g.images) {
-    const itemId = 'I' + ++seq;
-    const item = { id: itemId, path: im.path, name: baseOf(im.path), size: im.size, read: im.read, sheetId: null, status: 'waiting' };
-    L.items.set(itemId, item);
-    post('item', { liveryId: id, item: publicItem(item) });
+  if (g.layout) {
+    addLayoutItems(L, g);
+  } else {
+    for (const im of g.images) {
+      const itemId = 'I' + ++seq;
+      const item = { id: itemId, path: im.path, name: baseOf(im.path), size: im.size, read: im.read, sheetId: null, status: 'waiting' };
+      L.items.set(itemId, item);
+      post('item', { liveryId: id, item: publicItem(item) });
+    }
   }
-  for (const item of L.items.values()) await runItem(L, item, {}, options);
+  const list = [...L.items.values()];
+  for (let i = 0; i < list.length; i++) {
+    await runItem(L, list[i], {}, options);
+    // decoded textures are 64 MB each: let go of those no later sheet reads
+    if (L.sourceCache) {
+      const later = new Set(list.slice(i + 1).flatMap((it) => (it.synth ? it.synth.keys : [])));
+      for (const k of [...L.sourceCache.keys()]) if (!later.has(k)) L.sourceCache.delete(k);
+    }
+  }
   resolveDuplicates(L);
+}
+
+/** A Fenix / Asobo package: one item per NVAN sheet, each rebuilt from the package's textures. */
+function addLayoutItems(L, g) {
+  const layout = g.layout;
+  post('note', { text: `${baseOf(dirOf(dirOf(g.dir))) || g.dir}: recognised a ${layout.label} livery` });
+  for (const n of layout.notes) post('note', { text: n });
+  L.sourceCache = new Map();
+  const byKey = new Map();
+  for (const im of g.images) {
+    const k = textureKey(im.path);
+    if (!byKey.has(k)) byKey.set(k, im);
+  }
+  const getSource = (key) => {
+    if (!L.sourceCache.has(key)) {
+      const e = byKey.get(key);
+      L.sourceCache.set(key, e ? e.read().then((b) => decodeSource(b, (bytes) => decodeAny(key + '.png', bytes))) : Promise.resolve(null));
+    }
+    return L.sourceCache.get(key);
+  };
+  const plans = planSheets(layout, getSource, loadMap);
+  for (const plan of plans) {
+    const itemId = 'I' + ++seq;
+    const item = {
+      id: itemId, path: `${g.dir}/${plan.sheetId} (from ${layout.label})`, name: `${plan.sheetId}.png`, size: 0,
+      read: null, synth: plan, sheetId: plan.sheetId, forceSheet: plan.sheetId, status: 'waiting', layout: layout.id,
+    };
+    L.items.set(itemId, item);
+    post('item', { liveryId: L.id, item: publicItem(item) });
+  }
 }
 
 async function addItem(liveryId, files, sheetId, options) {
@@ -167,8 +228,19 @@ async function runItem(L, item, patch = {}, options = DEFAULT_OPTIONS) {
   post('item', { liveryId: L.id, item: publicItem(item) });
   const progress = (text) => post('progress', { liveryId: L.id, itemId: item.id, text });
   try {
-    const bytes = await item.read();
-    const prep = await prepare(item.name, bytes, kit, { forceSheet: patch.sheetId || item.forceSheet || null, forceOrientation: patch.orientation || item.forceOrientation || null }, progress);
+    let prep;
+    if (item.synth) {
+      if (!L.sourceCache) L.sourceCache = new Map();
+      const built = await item.synth.build(kit, progress);
+      prep = {
+        image: built.image, sheetId: item.synth.sheetId, source: { width: SIZE, height: SIZE },
+        notes: built.notes.map((text) => ({ code: 'import', text })),
+        identity: { id: item.synth.sheetId, orientation: 'none', confidence: 'user' },
+      };
+    } else {
+      const bytes = await item.read();
+      prep = await prepare(item.name, bytes, kit, { forceSheet: patch.sheetId || item.forceSheet || null, forceOrientation: patch.orientation || item.forceOrientation || null }, progress);
+    }
     if (patch.sheetId) item.forceSheet = patch.sheetId;
     if (patch.orientation) item.forceOrientation = patch.orientation;
     item.source = prep.source;
