@@ -35,11 +35,17 @@ function curve(pts) {
   };
 }
 
-// crown and keel: a drooped nose, a level crown that runs on under the fin, and the A320's
-// swept-up tail cone ending in the APU exhaust
-const TOP = curve([[0, 1.55], [0.3, 2.15], [0.7, 2.62], [1.2, 3.0], [1.9, 3.38], [2.7, 3.7], [3.5, 3.93], [4.4, 4.07],
-  [5.5, 4.13], [6.6, 4.14], [28, 4.14], [31, 4.11], [34, 4.03], [35.8, 3.93], [36.8, 3.76], [37.57, 3.46]]);
-const BOT = curve([[0, 1.55], [0.3, 1.04], [0.7, 0.68], [1.3, 0.36], [2.3, 0.13], [3.5, 0.02], [4.6, 0], [22.3, 0],
+// crown and keel: the nose as Airbus draws it (Aircraft Characteristics, figure 2-2-0: a low, round
+// tip and the crown sweeping down to it, steepest over the windscreen), a level crown that runs on
+// under the fin, and the swept-up tail cone ending in the APU exhaust
+const TOP = curve([[0, 1.345], [0.03, 1.5], [0.07, 1.59], [0.15, 1.736], [0.29, 1.884], [0.44, 2.0], [0.59, 2.109],
+  [0.74, 2.198], [0.88, 2.276], [1.03, 2.345], [1.18, 2.404], [1.32, 2.472], [1.47, 2.61], [1.62, 2.757], [1.77, 2.914],
+  [1.91, 3.051], [2.06, 3.179], [2.21, 3.277], [2.35, 3.365], [2.5, 3.434], [2.8, 3.561], [3.09, 3.669], [3.38, 3.767],
+  [3.68, 3.855], [3.97, 3.924], [4.27, 3.983], [4.56, 4.032], [4.86, 4.071], [5.15, 4.101], [5.44, 4.12], [5.74, 4.13],
+  [6.6, 4.14], [28, 4.14], [31, 4.11], [34, 4.03], [35.8, 3.93], [36.8, 3.76], [37.57, 3.46]]);
+const BOT = curve([[0, 1.345], [0.03, 1.19], [0.07, 1.1], [0.15, 0.952], [0.29, 0.804], [0.44, 0.706], [0.59, 0.628],
+  [0.74, 0.559], [0.88, 0.5], [1.03, 0.451], [1.18, 0.402], [1.32, 0.353], [1.62, 0.275], [1.91, 0.206], [2.21, 0.147],
+  [2.5, 0.108], [2.8, 0.069], [3.09, 0.039], [3.38, 0.02], [3.68, 0.003], [4, 0], [22.3, 0],
   [24.3, 0.14], [26.5, 0.5], [29, 1.05], [31.5, 1.65], [34, 2.27], [36, 2.78], [37.57, 3.08]]);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // the belly fairing bulges below the keel around the wing box
@@ -378,20 +384,20 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
     });
   }
 
-  // ---- cockpit windows, as the A320 shows them from the side: the windscreen's side panel with its
-  // raked front edge, the sliding window, and the smaller aft window whose posts lean forward and
-  // whose top aft corner is cut off. All three sit on one sill, well below the crown.
+  // ---- cockpit windows, traced from Airbus's side view: the windscreen's side panel, a parallelogram
+  // raked like the windscreen; the sliding window, raked at the front and upright at the back; the
+  // aft window, upright with its top aft corner cut off. The kit's own window outlines sit at the same
+  // stations (1.4 to 3.25 m from the nose).
   if (fus) {
-    const sill = (x) => 2.7 + (x - 1.8) * 0.02;
     const panes = [
-      [[1.8, sill(1.8)], [2.13, 3.15], [2.5, 3.19], [2.47, sill(2.47)]],
-      [[2.57, sill(2.57)], [2.6, 3.2], [3.0, 3.22], [3.08, sill(3.08)]],
-      [[3.18, sill(3.18)], [3.11, 3.23], [3.38, 3.23], [3.5, 3.12], [3.55, sill(3.55)]],
+      [[1.42, 2.47], [1.86, 2.92], [2.19, 2.92], [1.78, 2.47]],
+      [[1.9, 2.43], [2.27, 2.92], [2.64, 2.92], [2.64, 2.43]],
+      [[2.7, 2.43], [2.7, 2.92], [3.12, 2.92], [3.24, 2.8], [3.24, 2.43]],
     ];
     ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(1, 0.045 * s);
+    ctx.lineWidth = Math.max(1, 0.04 * s);
     for (const pts of panes) {
-      const g = vgrad(3.23, sill(pts[0][0]), [[0, '#3a4954'], [0.4, '#1a232b'], [1, '#0c1116']]);
+      const g = vgrad(2.92, 2.43, [[0, '#3a4954'], [0.4, '#1a232b'], [1, '#0c1116']]);
       poly(pts, g);
       ctx.strokeStyle = g;
       ctx.stroke();
