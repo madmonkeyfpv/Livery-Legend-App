@@ -137,10 +137,43 @@ _TOP = np.array([[0, 1.345], [0.03, 1.5], [0.07, 1.59], [0.15, 1.736], [0.29, 1.
 _BOT = np.array([[0, 1.345], [0.03, 1.19], [0.07, 1.1], [0.15, 0.952], [0.29, 0.804], [0.44, 0.706], [0.59, 0.628], [0.74, 0.559], [0.88, 0.5], [1.03, 0.451], [1.18, 0.402], [1.32, 0.353], [1.62, 0.275], [1.91, 0.206], [2.21, 0.147], [2.5, 0.108], [2.8, 0.069], [3.09, 0.039], [3.38, 0.02], [3.68, 0.003], [4, 0], [23, 0], [24, 0.06], [25, 0.11], [26, 0.16], [27, 0.27], [28, 0.43], [29, 0.64], [30, 0.86], [32, 1.285], [34, 1.88], [36, 2.37], [37, 2.74], [37.3, 2.8], [37.45, 2.9], [37.57, 2.95]])
 
 
+def _curve(pts):
+    """The preview's monotone cubic through the outline points (profile.js curve())."""
+    xs, ys = pts[:, 0], pts[:, 1]
+    n = len(xs)
+    d = np.diff(ys) / np.diff(xs)
+    mm = np.empty(n)
+    mm[0], mm[-1] = d[0], d[-1]
+    for i in range(1, n - 1):
+        mm[i] = 0 if d[i - 1] * d[i] <= 0 else (d[i - 1] + d[i]) / 2
+    for i in range(n - 1):
+        if not d[i]:
+            mm[i] = mm[i + 1] = 0
+            continue
+        a, b = mm[i] / d[i], mm[i + 1] / d[i]
+        h = a * a + b * b
+        if h > 9:
+            t = 3 / np.sqrt(h)
+            mm[i], mm[i + 1] = t * a * d[i], t * b * d[i]
+
+    def f(x):
+        x = np.clip(np.asarray(x, float), xs[0], xs[-1])
+        i = np.clip(np.searchsorted(xs, x, side='left') - 1, 0, n - 2)
+        hx = xs[i + 1] - xs[i]
+        t = (x - xs[i]) / hx
+        t2, t3 = t * t, t * t * t
+        return ((2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * hx * mm[i] + (-2 * t3 + 3 * t2) * ys[i + 1]
+                + (t3 - t2) * hx * mm[i + 1])
+    return f
+
+
+TOP_AT, BOT_AT = _curve(_TOP), _curve(_BOT)
+
+
 def rows_per_m(m):
     """Rows per metre round the fuselage at m metres from the nose: the strip's rows run crown to
     keel whatever the girth, so where the fuselage narrows each row covers less of it."""
-    h = np.interp(m, _TOP[:, 0], _TOP[:, 1]) - np.interp(m, _BOT[:, 0], _BOT[:, 1])
+    h = TOP_AT(m) - BOT_AT(m)
     return 921.6 / (np.pi * max(h, 1.0) / 2)
 
 
@@ -211,6 +244,58 @@ def tint(im, rgb):
     return out
 
 
+class Level:
+    """Artwork drawn as seen from the side, level with the aircraft (metres: m aft from the nose, z up
+    from the keel line), then wrapped onto a side's straight strip the way the preview views it: row r
+    is seen at a fraction (1 - cos(pi r / 921)) / 2 of the way down from the crown to the keel."""
+
+    def __init__(self, m0, m1, z_top, z_bot, ppm, left):
+        self.m0, self.m1, self.zt, self.P, self.left = m0, m1, z_top, ppm, left
+        self.W, self.H = int(np.ceil((m1 - m0) * ppm)) + 2, int(np.ceil((z_top - z_bot) * ppm)) + 2
+        self.rgb = np.zeros((self.H, self.W, 3), np.float32)       # premultiplied by alpha
+        self.a = np.zeros((self.H, self.W, 3), np.float32)
+
+    def _x(self, m):                            # image x: left is forward on the left side, aft on the right
+        return (m - self.m0) * self.P if self.left else (self.m1 - m) * self.P
+
+    def disc(self, m, z, rings):
+        cx, cy = self._x(m), (self.zt - z) * self.P
+        disc(self.rgb, cx, cy, rings, self.P, self.P)
+        disc(self.a, cx, cy, [(rings[0][0], (255, 255, 255))], self.P, self.P)
+
+    def put(self, im, m_a, m_b, z_mid, h_m):
+        x0 = min(self._x(m_a), self._x(m_b))
+        y0 = (self.zt - z_mid - h_m / 2) * self.P
+        paste(self.rgb, im, x0, y0, (m_b - m_a) * self.P, h_m * self.P)
+        paste(self.a, tint(im, (255, 255, 255)), x0, y0, (m_b - m_a) * self.P, h_m * self.P)
+
+    def wrap(self, canvas, m_at):
+        from scipy.ndimage import map_coordinates, gaussian_filter
+        Wc = canvas.shape[1]
+        xs = np.arange(Wc) + 0.5
+        ms = np.array([m_at(x) for x in xs])
+        cols = np.flatnonzero((ms >= self.m0) & (ms <= self.m1))
+        if not len(cols):
+            return
+        m = ms[cols]
+        top, bot = TOP_AT(m), BOT_AT(m)
+        r = np.arange(921)[:, None]
+        z = top[None, :] - (1 - np.cos(np.pi * r / 921)) / 2 * (top - bot)[None, :]
+        iy = (self.zt - z) * self.P - 0.5
+        ix = np.broadcast_to(self._x(m)[None, :] - 0.5, iy.shape)
+        # soften to the strip's resolution before sampling, so nothing aliases
+        sy, sx = self.P / 150 / 2.5, self.P / FUS_PPM_X / 2.5
+        al = map_coordinates(gaussian_filter(self.a[..., 0], (sy, sx)), [iy, ix], order=1, cval=0) / 255
+        al = np.clip(al, 0, 1)[..., None]
+        col = np.stack([map_coordinates(gaussian_filter(self.rgb[..., k], (sy, sx)), [iy, ix], order=1, cval=0)
+                        for k in range(3)], -1)
+        sub = canvas[:921, cols]
+        canvas[:921, cols] = sub * (1 - al) + col
+
+
+PLAIN = {}
+
+
 def side(left):
     """One side of the fuselage, straight, as seen: 8192 px long, crown at row 0."""
     H, W = 922, 8192
@@ -219,27 +304,29 @@ def side(left):
     cam = camo_rgb(DEMARC + 4, W, FUS_PPM_X, FUS_PPM_Y, 11 if left else 12)
     t = np.clip(DEMARC - np.arange(DEMARC + 4) + 0.5, 0, 1)[:, None, None]
     c[:DEMARC + 4] = cam * t + c[:DEMARC + 4] * (1 - t)
+    PLAIN[left] = c.copy()                      # the paint before any markings
     X, Y = FUS_PPM_X, FUS_PPM_Y
     m_at = (lambda x: x / X) if left else (lambda x: (8192 - x) / X)
     Yat = lambda x: rows_per_m(m_at(x))
     rear = 4096 if left else 0                  # where the rear strip starts on this canvas
     flip = (lambda x: rear + x) if left else (lambda x: 4096 - x)   # rear-strip x as on the left side
-    # the code group "RJ (roundel) L", read the same way from either side, on the side's centreline
-    # (row 460), its aft end 0.3 m forward of the rear door (door from rear-strip x 2243)
-    MID, GAP, R_M = 460, 42, 1.0
-    end = 2243 - 0.3 * X                        # rear-strip x of the group's aft end
-    rj, el = rgba('txt-code-RJ'), rgba('txt-code-L')
-    w_of = lambda im: 1.05 * trim(im).size[0] / trim(im).size[1] * X * 1.04
+    # the code group "RJ (roundel) L", read the same way from either side, on the side's centreline,
+    # its aft end 0.3 m forward of the rear door (door from rear-strip x 2243). It is drawn as seen
+    # from the side, level, then wrapped onto the strip, so it stays straight where the belly sweeps up
+    P, GAP, R_M, H_M = 400, 0.19, 1.0, 1.05
+    m_end = (4096 + 2243) / X - 0.3
+    rj, el = tint(trim(rgba('txt-code-RJ')), SKY), tint(trim(rgba('txt-code-L')), SKY)
+    w_of = lambda im: H_M * im.size[0] / im.size[1] * 1.04
     aft, fwd = (el, rj) if left else (rj, el)  # the letters next to the door, and the ones forward
-    a1 = end - w_of(aft)                        # aft letters: a1 .. end
-    rc = a1 - GAP - R_M * X                     # roundel centre
-    f1 = rc - R_M * X - GAP                     # forward letters end here
-    disc(c, flip(rc), MID, type_c1(R_M), X, Yat(flip(rc)))
-    for im, x0, x1 in ((aft, a1, end), (fwd, f1 - w_of(fwd), f1)):
-        xm = (x0 + x1) / 2
-        # the left edge on the canvas: rear-strip x runs the canvas's way on the left side, the other
-        # way on the right
-        paste_m(c, tint(im, SKY), flip(x0 if left else x1), MID, 1.05, X * 1.04, Yat(flip(xm)), 'l')
+    m_rc = m_end - w_of(aft) - GAP - R_M        # roundel centre, metres from the nose
+    m_fwd = m_rc - R_M - GAP - w_of(fwd)
+    z_mid = (TOP_AT(m_rc) + BOT_AT(m_rc)) / 2
+    z_top = z_mid + R_M + 0.05
+    g = Level(m_fwd, m_end, z_top, z_mid - R_M - 0.05, P, left)
+    g.disc(m_rc, z_mid, type_c1(R_M))
+    g.put(fwd, m_fwd, m_fwd + w_of(fwd), z_mid, H_M)
+    g.put(aft, m_end - w_of(aft), m_end, z_mid, H_M)
+    g.wrap(c, m_at)
     # serial under the tailplane
     paste_m(c, rgba('txt-serial'), flip(2960), 668, 0.45, X, Yat(flip(3200)), 'l' if left else 'r')
     if left:
@@ -266,18 +353,18 @@ def fuselage():
     img = load('a320_fuselage')
     z = zones('a320_fuselage')
     L, R = side(True), side(False)
-    s1 = bend(L[:, :4096], True)
-    s2 = L[:921, 4096:]
-    s4 = R[:921, :4096]
-    s3 = bend(R[:, 4096:], False)
-    img[0:922] = s1
-    img[922:1843] = s2
-    img[1843:2765] = s3
-    img[2765:3686] = s4
-    img[3686:] = NIGHT                          # belly fairing
+    plain = img.copy()
+    for out, Ls, Rs in ((img, L, R), (plain, PLAIN[True], PLAIN[False])):
+        out[0:922] = bend(Ls[:, :4096], True)
+        out[922:1843] = Ls[:921, 4096:]
+        out[1843:2765] = bend(Rs[:, 4096:], False)
+        out[2765:3686] = Rs[:921, :4096]
+        out[3686:] = NIGHT                      # belly fairing
     mask = z != 0
     mask[3686:] = True
     weather(img, mask, 21)
+    weather(plain, mask, 21)
+    PLAIN['fuselage'] = plain
     return img
 
 
@@ -397,7 +484,10 @@ def finish(name, img, flatten=False):
             if (E[o] & km).sum() < 15:
                 continue
             sub = img[o]
-            sub[g] = np.median(sub[km], axis=0)
+            # filled with the plain paint under the markings (camouflage or Night), so a window or
+            # marker box a letter or roundel crosses keeps the colour round it, not the letter's
+            base = PLAIN['fuselage'][o] if 'fuselage' in PLAIN else sub
+            sub[g] = np.median(base[km], axis=0)
             print(f'  flattened {name} x {o[1].start}-{o[1].stop} y {o[0].start}-{o[0].stop}', flush=True)
         # the strips meet at rows 921/922, 1842/1843, 2764/2765: where that seam is keep-clear,
         # paint the keel and crown lines either side of it plain Night (never seen)
