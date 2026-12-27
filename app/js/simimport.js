@@ -16,6 +16,41 @@ const FENIX_COWL = { source: 'A320_CFM_COWLING_ALBD', rects: [[0.08, 0.04, 0.04,
 const ASOBO_WING = { source: 'A320NEO_AIRFRAME_WINGS_ALBD', rects: null };
 const ASOBO_COWL = { source: 'A320NEO_AIRFRAME_ENGINES_ALBD', rects: [[0.02, 0.47, 0.30, 0.10], [0.36, 0.47, 0.30, 0.10], [0.02, 0.73, 0.30, 0.10]] };
 
+// NVAN's fuselage sheet stacks four strips, each running crown (top) to keel (bottom), with nothing between
+// them: a strip's crown edge and the keel edge of the strip above meet on one line (v 921.5, 1843.0 and 2764.0 px).
+// The lookup map is coarser than the sheet, so the rows nearest a line can take the paint of the strip on the
+// other side of it: a hairline of keel colour along the crown, or of crown colour along the keel, wherever the
+// two differ. Each row is given back the paint of the strip it lies on; a row the line cuts takes half of each.
+export const FUSELAGE_SEAMS = [921.5, 1843.0, 2764.0];
+
+/** Puts right the rows beside each seam line that a `res`² lookup map filled from the strip on the other side. */
+export function fixSeams(image, seams, res) {
+  const { data, sourced } = image;
+  const f = res / SIZE, row = SIZE * 4;
+  for (const b of seams) {
+    // which strip the map read a row from: the one its map texel's centre lies on
+    const keelRead = (r) => (Math.min(res - 1, Math.max(0, Math.round((r + 0.5) * f - 0.5))) + 0.5) / f < b;
+    const rows = [];
+    for (let r = Math.floor(b) - 6; r <= Math.floor(b) + 6; r++) rows.push(r);
+    const keelSrc = Math.max(...rows.filter((r) => r + 1 <= b && keelRead(r)));
+    const crownSrc = Math.min(...rows.filter((r) => r >= b && !keelRead(r)));
+    const copy = (r, src) => {
+      data.copyWithin(r * row, src * row, (src + 1) * row);
+      if (sourced) sourced.copyWithin(r * SIZE, src * SIZE, (src + 1) * SIZE);
+    };
+    for (const r of rows) {
+      const keel = r + 1 <= b, crown = r >= b;
+      if (keel && !keelRead(r)) copy(r, keelSrc);
+      else if (crown && keelRead(r)) copy(r, crownSrc);
+      else if (!keel && !crown) {
+        for (let i = 0; i < row; i++) data[r * row + i] = (data[keelSrc * row + i] + data[crownSrc * row + i] + 1) >> 1;
+        if (sourced) for (let x = 0; x < SIZE; x++) sourced[r * SIZE + x] = sourced[keelSrc * SIZE + x] | sourced[crownSrc * SIZE + x];
+      }
+    }
+  }
+  return image;
+}
+
 export const LAYOUTS = [
   {
     id: 'fenix-a320',
@@ -24,7 +59,7 @@ export const LAYOUTS = [
     engine: 'a320_engines_cfm',
     registrationPaint: 'painted',
     sheets: [
-      { id: 'a320_fuselage', map: 'a320_fuselage.map.gz', sources: ['A320_FUSE_1_ALBD', 'A320_FUSE_2_ALBD', 'A320_FUSE_3_ALBD'] },
+      { id: 'a320_fuselage', map: 'a320_fuselage.map.gz', sources: ['A320_FUSE_1_ALBD', 'A320_FUSE_2_ALBD', 'A320_FUSE_3_ALBD'], seams: FUSELAGE_SEAMS },
       { id: 'a320_tail', map: 'a320_tail.map.gz', sources: [null, null, null, 'A320_TAIL_ALBD'], rest: FENIX_WING },
       { id: 'a320_wings', tint: FENIX_WING },
       { id: 'a320_engines_cfm', tint: FENIX_COWL },
@@ -145,10 +180,12 @@ function sampleBilinear(src, u, v, out, o) {
 /**
  * Builds an RGBA sheet at 4096² from a lookup map: texels the map covers read their source,
  * the rest keep the NVAN white aircraft (or the `rest` colour where the template is paintable).
+ * `sourced` marks the pixels read from the livery's own textures (1), which carry its own markings.
  */
 export function applyMap(map, sources, white, zones, restColour) {
   const { res, idx, u, v } = map;
   const out = new Uint8Array(SIZE * SIZE * 4);
+  const sourced = new Uint8Array(SIZE * SIZE);
   const f = res / SIZE;
   // neighbours of one piece are ~2-17 px apart in a 4096 source; seams between pieces jump hundreds
   const tol = 24 / 4096;
@@ -175,13 +212,13 @@ export function applyMap(map, sources, white, zones, restColour) {
         vv = (v[a] * (1 - fx) + v[b] * fx) * (1 - fy) + (v[c] * (1 - fx) + v[d] * fx) * fy;
       }
       const src = si ? sources[si - 1] : null;
-      if (src) { sampleBilinear(src, uu, vv, out, o); continue; }
+      if (src) { sampleBilinear(src, uu, vv, out, o); sourced[y * SIZE + x] = 1; continue; }
       const p = y * SIZE + x;
       if (restColour && isPaint(zones.data[p])) { tintPixel(white.data, p, restColour, out, o); continue; }
       out[o] = white.data[p * 3]; out[o + 1] = white.data[p * 3 + 1]; out[o + 2] = white.data[p * 3 + 2];
     }
   }
-  return { width: SIZE, height: SIZE, channels: 4, data: out };
+  return { width: SIZE, height: SIZE, channels: 4, data: out, sourced };
 }
 
 const isPaint = (z) => (z & 3) === 1 || (z & 3) === 2;
@@ -206,7 +243,8 @@ export function tintSheet(white, zones, colour) {
 /**
  * Plans the NVAN sheets for a detected package.
  * getSource(key) -> Promise<RGBA image | null>; loadMap(layoutId, file) -> Promise<Uint8Array (gzip)>.
- * Returns [{ sheetId, label, build(kit, progress) -> Promise<{ image, notes }> }]
+ * Returns [{ sheetId, label, build(kit, progress) -> Promise<{ image, notes }> }]; a rebuilt image carries
+ * `sourced` (see applyMap) so the converter keeps the livery's own markings there.
  */
 export function planSheets(layout, getSource, loadMap) {
   const mapCache = new Map();
@@ -247,6 +285,7 @@ export function planSheets(layout, getSource, loadMap) {
       const rest = s.rest ? await colourOf(s.rest, notes) : null;
       progress(`Rebuilding from the ${layout.label} layout`);
       const image = applyMap(map, sources, white, zones, rest);
+      if (s.seams) fixSeams(image, s.seams, map.res);
       notes.push(`Rebuilt from the ${layout.label} textures ${s.sources.filter(Boolean).join(', ')}`);
       return { image, notes };
     },

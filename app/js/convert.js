@@ -340,6 +340,31 @@ export function connectedComponents(mask, size) {
   return comps;
 }
 
+/**
+ * The DETAILS pixels that belong to large filled shapes (not outlines, lines or small markings): surfaces
+ * NVAN paints the same on every livery. Cached per sheet on the kit.
+ */
+function solidDetails(kit, sheetId, D) {
+  if (!kit.solidDetails) kit.solidDetails = new Map();
+  let list = kit.solidDetails.get(sheetId);
+  if (!list) {
+    const m = new Uint8Array(SIZE * SIZE);
+    for (let i = 0; i < m.length; i++) m[i] = D[i * 4 + 3] > 0 ? 1 : 0;
+    const keep = [];
+    for (const c of connectedComponents(m, SIZE)) {
+      const box = (c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1);
+      if (c.pixels.length >= 20000 && c.pixels.length >= 0.5 * box) keep.push(c.pixels);
+    }
+    list = new Int32Array(keep.reduce((a, p) => a + p.length, 0));
+    let k = 0;
+    for (const p of keep) { list.set(p, k); k += p.length; }
+    kit.solidDetails.set(sheetId, list);
+  }
+  const out = new Uint8Array(SIZE * SIZE);
+  for (const p of list) out[p] = 1;
+  return out;
+}
+
 // ---------------------------------------------------------------- the conversion
 
 /**
@@ -474,7 +499,23 @@ export async function processSheet(img, sheetId, kit, options = {}, progress = (
   stats.detailsVisible = tot ? match / tot : 1;
   let detailsApplied = false;
   const resharpen = opt.forceDetails && stats.detailsVisible >= 0.5 && stats.detailsVisible < 0.98;
-  if (opt.restoreDetails && (stats.detailsVisible < 0.5 || resharpen)) {
+  const sourced = img.sourced || null;
+  if (sourced && opt.restoreDetails) {
+    // a livery rebuilt from another aircraft's textures already has its own doors, panel lines and markings:
+    // NVAN's would double them a few centimetres apart. NVAN's details go only where nothing came from the
+    // livery, and where they are solid NVAN-only surfaces (the stabiliser fairing, the light and glass swatches).
+    const solid = solidDetails(kit, sheetId, D);
+    let laid = 0;
+    for (let i = 0; i < n; i++) {
+      const a = D[i * 4 + 3];
+      if (!a || (sourced[i] && !solid[i])) continue;
+      const t = a / 255;
+      for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(D[i * 4 + c] * t + rgb[i * 3 + c] * (1 - t));
+      laid++;
+    }
+    detailsApplied = laid > 0;
+    if (laid) fixes.push({ code: 'details', text: "Kept the livery's own doors and markings; NVAN's DETAILS layer laid only where the livery has none" });
+  } else if (opt.restoreDetails && (stats.detailsVisible < 0.5 || resharpen)) {
     for (let i = 0; i < n; i++) {
       const a = D[i * 4 + 3];
       if (!a) continue;

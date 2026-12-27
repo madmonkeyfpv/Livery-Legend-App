@@ -13,7 +13,8 @@ F_CROWN = 3146.0        # crown row
 F_KEEL = 7220.0         # belly band centre row
 F_Z0 = [0.7575, 12.137, 24.527]   # station at x = 0 of each fuselage sheet
 F_SPLIT = [13.6, 24.9]
-NOSE_CUT = 3.6          # m from the nose tip: forward of this the Fenix nose is in loose pieces
+F_NOSE_OFF = ([0.0, 5.87, 6.62, 99.0], [0.62, 0.62, 0.0, 0.0])   # m added to the station on sheet 1 (see fuselage())
+NOSE_CUT = 3.6          # m from the nose tip: forward of this the Fenix nose is in loose pieces (bar the side pieces under the cheatline)
 NOSE_CUT2 = 4.4         # behind the cockpit side windows, forward of the first door
 NOSE_STATIONS = [3.6, 3.8, 4.0, 4.2, 4.4, 5.8, 6.0, 6.2]   # where the nose takes its paint from, first that is plain paint
 F_A_MAX = 2714.0        # px from the crown to the main band's edge where the fuselage is a full cylinder
@@ -43,12 +44,99 @@ def extents(masks):
             e[c] = [t if t is not None else np.nan, b if b is not None else np.nan,
                     bt if bt is not None else np.nan, bb if bb is not None else np.nan]
         e = e * 8 + np.array([0, 8, 0, 8])
+        if i == 2:
+            # on the tail cone the side panels end in a navy sliver too thin for the 1k masks (they lose it and jump
+            # 0.4 m up the side): measure the panels' keel-side edges on the full-size sheet instead
+            te, be = cone_edges()
+            for c in range(300, 1000):
+                if te[c] > 0: e[c, 0] = te[c]
+                if be[c] > 0: e[c, 1] = be[c]
         ext[i] = e
     return ext
 
+# how far short of the belly piece's tabled edge (8k px) Iberia's red stops, per side, at these u (8k)
+HW_U8 = [1600, 1920, 2240, 2560, 2880, 3200, 3520, 3840, 4160, 4480, 4800, 5120, 5440, 5760]
+HW_SHORT_STBD = [0, 0, 1, 9, 5, 3, 4, 2, 1, 3, 5, 7, 8, 6]
+HW_SHORT_PORT = [12, 13, 18, 26, 22, 20, 21, 19, 18, 20, 22, 24, 25, 24]
+
+def cone_edges():
+    """Starboard (top) and port (bottom) keel-side edges of the side panels on the tail-cone sheet, 8k rows per 1k column."""
+    S = np.asarray(np.load('fenix/A320_FUSE_3_ALBD.4096.npy', mmap_mode='r')[:, :, :3]).astype(np.float32)
+    L = S.mean(2); sat = S.max(2) - S.min(2)
+    piece = (L < 207) | (sat > 40)
+    def walk(col, start, step, gap=3):
+        r = start; last = start; miss = 0
+        while 0 < r < len(col) - 1:
+            r += step
+            if col[r]: last = r; miss = 0
+            else:
+                miss += 1
+                if miss > gap: break
+        return last
+    # the sheet's background between pieces is a light grey (L 185-216, no colour) that the walk above can bridge
+    # where it sits against the panel: trim it back off, then smooth out single-column spikes along the edge
+    bg = (L >= 185) & (L <= 216) & (sat < 12)
+    te = np.zeros(1024); be = np.zeros(1024)
+    for c in range(300, 1000):
+        cc = c * 4 + 2
+        col = piece[:, cc]
+        if col[1000]:
+            r = walk(col, 1000, -1); k = 0
+            while bg[r, cc] and k < 60: r += 1; k += 1
+            te[c] = r * 2
+        if col[2150]:
+            r = walk(col, 2150, +1); k = 0
+            while bg[r, cc] and k < 60: r -= 1; k += 1
+            be[c] = (r + 1) * 2
+    # the edges are smooth curves: where a loose piece touches the panel the walk runs on into it for a few columns.
+    # Fit a cubic with outlier rejection and replace the columns more than 3 px (4k) off it
+    cs = np.arange(1024)
+    for e in (te, be):
+        m = e > 0
+        x = cs[m]; yv = e[m]
+        keep = np.ones(len(x), bool)
+        for _ in range(5):
+            cf = np.polyfit(x[keep], yv[keep], 3)
+            keep = np.abs(np.polyval(cf, x) - yv) <= 6          # 8k rows
+        fit = np.polyval(cf, x)
+        e[m] = np.where(np.abs(fit - yv) <= 6, yv, fit)
+    return te, be
+
+def nose_lobes():
+    """Keel-side edges (1k rows) of Fenix's navy nose side pieces under the cheatline on the first sheet, which the
+    1k island masks lose behind the cockpit-window pieces: starboard walking up from row 178, port down from 609."""
+    from PIL import Image
+    S = np.asarray(Image.open('fenix/A320_FUSE_1_ALBD.1k.png').convert('RGB')).astype(int)
+    navy = S.mean(2) < 60
+    lt = np.full(1024, 999); lb = np.full(1024, -1)
+    for c in range(150, 300):
+        r = 178; last = r; miss = 0
+        while r > 0 and miss <= 25:
+            r -= 1
+            if navy[r, c]: last = r; miss = 0
+            else: miss += 1
+        lt[c] = last
+        r = 609; last = r; miss = 0
+        while r < 1023 and miss <= 25:
+            r += 1
+            if navy[r, c]: last = r; miss = 0
+            else: miss += 1
+        lb[c] = last
+    return lt, lb
+
 def fuselage(res):
-    masks = np.load('fenix_masks.npz')
+    masks = dict(np.load('fenix_masks.npz'))
     ext = extents(masks)
+    # the 1k island mask loses the tail cone's side panels a few rows short of the edges measured at full size: fill
+    # from each edge in to the island, so a texel there lands on the panel (the fin-root cut nearer the crown stays)
+    A2 = masks['A2'].copy()
+    for c in range(300, 1000):
+        for e, step in ((ext[2][c, 0], +1), (ext[2][c, 1] - 8, -1)):
+            if not np.isfinite(e): continue
+            r = int(e / 8)
+            while 0 <= r < 1024 and not A2[r, c] and abs(r - int(e / 8)) < 60:
+                A2[r, c] = True; r += step
+    masks['A2'] = A2
     p = np.load(f'fuse_param_{res}.npz'); zs, s = p['zs'], p['s']
     g = np.load(f'g_a320_fuselage_{res}.npz'); pos, node = g['pos'], g['node']
     st = p['strip']
@@ -58,7 +146,12 @@ def fuselage(res):
     H = np.zeros_like(zs)
     H[ok] = np.interp(zs[ok] * 10, np.arange(len(hmax)), hmax)   # smooth along the aircraft: no steps every 10 cm
     sheet = np.where(zs < F_SPLIT[0], 0, np.where(zs < F_SPLIT[1], 1, 2)); sheet[~ok] = 0
-    u = (zs - np.array(F_Z0)[sheet]) * F_KU
+    # Fenix's nose section sits 0.62 m further along its sheet than the barrel's spacing puts it: its front door outline
+    # and aft cockpit window are 0.6-0.7 m aft of NVAN's at that spacing, while from the cabin windows back they agree
+    # within 2 cm: NVAN has a cabin window more than Fenix between the door and the title. The offset holds past the
+    # small crest just aft of Fenix's door (source 6.32-6.48 m), so the crest keeps its shape beside NVAN's door, and
+    # runs out in the plain skin between it and the title (source 6.49-6.62 m), so the first letters keep theirs.
+    u = (zs - np.array(F_Z0)[sheet] + np.where(sheet == 0, np.interp(zs, F_NOSE_OFF[0], F_NOSE_OFF[1]), 0)) * F_KU
     col = np.clip((u / 8).astype(int), 0, 1023); col[~ok] = 0
     E = np.stack([ext[i] for i in range(3)])[sheet, col]     # (.., 4): A top, A bottom, B top, B bottom (8k rows)
     # band A, walking out from the crown, counting only island texels so the cuts between lobes take no arc
@@ -79,7 +172,35 @@ def fuselage(res):
     k = np.where(np.isfinite(kk) & (zs >= 29.0), np.minimum(kk, F_KS), F_KS)
     k = np.where(a_side > H * k, a_side / np.maximum(H, 1e-3), k)
     sp = np.abs(s) * k
-    inA = sp <= a_side
+    inA_arc = sp <= a_side
+    # Fenix lays the side panels out by height: each row is one height on the aircraft, the same from the nose to the
+    # tail cone (a livery's level lines sit on one row there), with rows spaced as the arc round the barrel. So the row
+    # comes from the texel's height through the barrel's arc-for-height, not from its own arc round a tapering section.
+    yw = pos[..., 1].copy()
+    # forward of the door NVAN's crown drops (2.33 m at 3.6 m from the nose, 2.66 m on the barrel) while Fenix's crown
+    # strip narrows with it: by height alone the roof there reads the cockpit side pieces. Above 1.2 m (clear of any
+    # cheatline) heights are stretched so the crown stays on the crown: y' = 1.2 + (y - 1.2)(2.66 - 1.2)/(crown - 1.2)
+    zb_ = np.round(np.nan_to_num(zs) * 10).astype(int)
+    ctop = np.full(zb_.max() + 2, -9.0); np.maximum.at(ctop, zb_[ok], yw[ok])
+    crown = np.interp(np.nan_to_num(zs) * 10, np.arange(len(ctop)), np.maximum.accumulate(ctop))
+    stretch = ok & (zs < 6.5) & (yw > 1.2) & (crown < 2.655)
+    yw[stretch] = 1.2 + (yw[stretch] - 1.2) * (2.66 - 1.2) / np.maximum(crown[stretch] - 1.2, 0.3)
+    bar = ok & (zs > 7.5) & (zs < 10)
+    hb = np.round(yw[bar] / 0.01).astype(int); ab = np.abs(s[bar])
+    ub = np.unique(hb)
+    med = np.array([np.median(ab[hb == b]) for b in ub])
+    hy = ub * 0.01
+    med = np.minimum.accumulate(med)                             # arc shrinks as the height rises
+    Rr = np.interp(yw, hy, med) * F_KS                          # px from the crown row, for the texel's height
+    # 48 px short of a panel's edge as the 1k masks find it; on the tail cone, whose edges are measured at full
+    # size, 22 px, so a cheatline that runs off the side panel there meets its continuation on the belly piece
+    # (BA's navy reaches the measured edge; Iberia's red stops 6-12 px short of it)
+    edge_raw = np.where(s >= 0, E[..., 1] - F_CROWN, F_CROWN - E[..., 0]) - np.where((sheet == 2) & (col >= 300), 22, 48)
+    inA = ok & (Rr <= edge_raw)
+    # where band A ends on the aircraft (NVAN arc), per station and side, for the belly band below it
+    key = np.where(ok, np.round(np.nan_to_num(zs) / 0.02).astype(int) * 2 + (s >= 0), 0)
+    arcA_bin = np.zeros(key.max() + 1)
+    np.maximum.at(arcA_bin, key[inA], np.abs(s[inA]))
     need = np.clip(sp / 8.0, 0, None)
     lo = np.zeros(zs.shape, int); hi = np.where(s >= 0, jb, jt)
     for _ in range(10):
@@ -92,14 +213,51 @@ def fuselage(res):
     base = np.where(s >= 0, Dn[sheet, np.minimum(jm, Dn.shape[1] - 1), col], Up[sheet, np.minimum(jm, cr), col])
     frac = np.clip(need - base, 0, 1)
     off = np.where(zs < 29.0, sp, (jj - 1 + frac) * 8.0)   # lobes only split apart on the tail cone
-    vA = F_CROWN + np.sign(s) * off
+    vA_arc = F_CROWN + np.sign(s) * off
+    vA = F_CROWN + np.sign(s) * Rr
+    # the fin root splits the crown strip off on the tail cone: a height that lands in that cut takes the arc mapping
+    mi_ = np.clip((vA / 8).astype(int), 0, 1023)
+    onA_ = Am[sheet, mi_, col]
+    vA = np.where(onA_ | ~inA_arc, vA, vA_arc)
+    # Fenix cuts the wing-root fairing (and the gear pieces on the tail cone) out of the side panels: a height that
+    # lands in a cut-out or off the panel keeps the mapping round the section, as on the fairing itself
+    HOLE = np.load('fenix_holes.npy')
+    side_ = (np.abs(s) > 2.5) | ((zs < 6.5) & (np.abs(s) > 0.6))     # the nose wedges sit close to the crown
+    hole = ok & HOLE[sheet, np.clip((vA / 8).astype(int), 0, 1023), col] & side_
+    # the tail cone's panels have no cut-outs, and their edges are measured at full size: there the hole mask (dilated,
+    # and made at 1k) only overlaps the panels' last rows and the background past them. A height on the panel keeps
+    # its by-height mapping, and one past its edge belongs to the belly piece
+    hole &= ~((sheet == 2) & (col >= 300))
+    vA = np.where(hole, vA_arc, vA)
+    inA = np.where(hole, inA_arc, inA)
+    # the navy nose side pieces under the cheatline (aircraft names, logos): a height that lands on one is side panel
+    lt, lb = nose_lobes()
+    vH = F_CROWN + np.sign(s) * Rr
+    rH = vH / 8
+    nl = ok & (sheet == 0) & (col >= 150) & (col < 300)
+    on_lobe = nl & np.where(s < 0, (rH >= lt[col] + 2) & (rH <= 178), (rH >= 609) & (rH <= lb[col] - 2))
+    vA = np.where(on_lobe, vH, vA)
+    inA = inA | on_lobe
+    arcA_bin = np.zeros(key.max() + 1)
+    np.maximum.at(arcA_bin, key[inA], np.abs(s[inA]))
     # belly band: same density, keel on its centre row, port below it
     # the belly band's half-width: about 1.5 m of arc along the barrel, tapering to a point at the tail cone tip
     hw = np.full(zs.shape, 820.0)
     tip = (sheet == 2) & (u > 4000)
-    hw[tip] = np.minimum(820.0, 718.0 * (7900.0 - u[tip]) / 3900.0 - 30)
+    # on the last sheet the belly piece starts narrowing at u 1600, well before the tip: measured half-widths of the
+    # piece, less the barrel's 66 px margin (an 820 px band from an 886 px piece), so its edge never reads background
+    on3 = sheet == 2
+    # (from u 4000 measured at full size: the piece tapers evenly to its point at u 8000); towards the cone the
+    # margin shrinks so the paint at the piece's edge (where a cheatline crosses onto it) still meets the side panel
+    # The table is the piece's edge as BA paints it. Iberia, painting the piece to its edge in red, stops short of that:
+    # by up to 9 px on the starboard (upper) edge and 12-26 px on the port (lower) one, so each side takes the tighter
+    # edge, held at the last measured shortfall aft of the red (u 5760). Never closer than 8 px to it.
+    short = np.where(s >= 0, np.interp(u, HW_U8, HW_SHORT_PORT), np.interp(u, HW_U8, HW_SHORT_STBD))
+    hw[on3] = np.minimum(hw[on3], np.interp(u[on3], [0, 1600, 2560, 3456, 4000, 4400, 4800, 5200, 5600, 6000, 6400, 6800, 7200, 7600, 8000],
+                                            [886, 884, 848, 773, 719, 680, 640, 600, 557, 508, 454, 394, 326, 246, 0])
+                         - short[on3] - np.interp(u[on3], [3456, 4400], [66, 8]))
     hw = np.maximum(hw, 0)
-    arcA = np.minimum(a_side / k, H)
+    arcA = np.where(arcA_bin[key] > 0, arcA_bin[key], np.minimum(a_side / k, H))
     d = np.clip((H - np.abs(s)) / np.maximum(H - arcA, 1e-3), 0, 1)
     vB = F_KEEL + np.sign(s) * d * hw
     v = np.where(inA, vA, vB)
@@ -107,10 +265,18 @@ def fuselage(res):
     mi = np.clip((v / 8).astype(int), 0, 1023)
     Bm = np.stack([masks[f'B{i}'] for i in range(3)])
     onA = Am[sheet, mi, col]; onB = Bm[sheet, mi, col]
-    valid = ok & np.where(inA, onA, onB) & ~np.isnan(v)
+    valid = ok & np.where(inA, onA | on_lobe, onB) & ~np.isnan(v)
+    # a side texel still in a cut-out (the fairing under the wing root) takes the paint of the nearest skin instead
+    valid &= ~(inA & HOLE[sheet, mi, col] & side_)
+    valid &= ~(~inA & HOLE[sheet, mi, col])          # the belly band's edge against loose pieces below it
     # nose (cockpit windows, radome) and tail cone tip are cut into loose pieces: only the crown strip maps directly,
     # the rest takes the paint of the nearest mapped skin
     nose = ok & (zs < NOSE_CUT)
+    # ...except Fenix's navy side pieces under the cheatline, which run on to 2.8 m (source) with their top edge level
+    # (1k rows 180 and 607): the aircraft's name and the small logos there map directly, as on the barrel
+    lobe = (ok & inA & valid & (sheet == 0) & (col >= 160) & ~HOLE[sheet, mi, col]
+            & np.where(s >= 0, v >= 608 * 8 + 16, v <= 180 * 8 - 16))
+    nose &= ~lobe
     # near the nose the windscreen pieces cut the upper lobes short: the upper half there is never belly
     nose |= ok & ~inA & (zs < 6.5) & (np.abs(s) < H - 1.6)   # the belly band is ~1.5 m of arc each side of the keel
     valid &= ~(tip & ~inA & (hw < 120))
@@ -154,10 +320,10 @@ def fuselage(res):
             inwin = WIN[np.clip((e[w, 2] * 1024).astype(int), 0, 1023), np.clip((e[w, 1] * 1024).astype(int), 0, 1023)] if k == 0 else False
             res_[w] = (whiteish | navy | red) & ~inwin
         return res_
-    def station(zc, want):
-        sel = ok & ~nose & valid & (out[..., 0] >= 0) & (np.abs(zs - zc) < 0.03)
-        Hc = np.median(H[sel])
-        fs_all = s[sel] / max(Hc, 1e-3)
+    def station(zc, want, side):
+        # the mapped skin at station zc on this side, matched by height: level lines carry straight on
+        sel = ok & ~nose & valid & (out[..., 0] >= 0) & (np.abs(zs - zc) < 0.03) & ((s >= 0) if side > 0 else (s < 0))
+        fs_all = yw[sel]
         order = np.argsort(fs_all); fs = fs_all[order]
         j = np.clip(np.searchsorted(fs, want), 1, len(fs) - 1); jj = j - 1
         ids = np.nonzero(sel.ravel())[0][order]
@@ -166,7 +332,7 @@ def fuselage(res):
         e = np.where(t < 0.5, ea, eb).copy()
         close = (ea[:, 0] == eb[:, 0]) & (np.abs(ea[:, 1:] - eb[:, 1:]).max(1) < 64 / 8192)
         e[close, 1:] = (ea[:, 1:] * (1 - t) + eb[:, 1:] * t)[close]
-        near_ = np.minimum(np.abs(fs[jj] - want), np.abs(fs[j] - want)) < 0.03
+        near_ = np.minimum(np.abs(fs[jj] - want), np.abs(fs[j] - want)) < 0.05
         return e, np.where(t[:, 0] < 0.5, ids[jj], ids[j]), near_
     # Fenix paints its cockpit side-window pieces into the skin just aft of NOSE_CUT: black there is not paint
     near = ok & ~nose & (out[..., 0] >= 0) & (zs < NOSE_CUT2) & (np.abs(s) > 0.3 * H)
@@ -190,7 +356,8 @@ def fuselage(res):
             out[dm, 0] = -1
             nose = nose | dm
     if nose.any():
-        want = np.clip(s[nose] / np.maximum(H[nose], 1e-3), -1, 1)
+        want = yw[nose]
+        nside = np.where(s[nose] >= 0, 1, -1)
         def colours(idx):
             e = out.reshape(-1, 3)[idx]; c = np.zeros((len(idx), 3))
             for k in range(3):
@@ -208,11 +375,11 @@ def fuselage(res):
             return text
         res_e = np.zeros((len(want), 3), np.float32); res_e[:, 0] = -1
         for side in (+1, -1):
-            sw = np.sign(want) == side if side > 0 else np.sign(want) <= 0
+            sw = nside == side
             if not sw.any(): continue
             cands = []
             for zc in NOSE_STATIONS:
-                e, idx, near_ = station(zc, want[sw])
+                e, idx, near_ = station(zc, want[sw], side)
                 ok_ = near_ & plain(idx)
                 score = busy(idx, want[sw])
                 cands.append((score, zc, e, ok_))
@@ -241,9 +408,13 @@ def fill(out, pos, have, rows=None):
     if rows:
         region = np.zeros(valid.shape, bool); region[:rows] = True
         need = region & ~valid
+        dist, (iy, ix) = ndi.distance_transform_edt(~valid, return_indices=True)
         if need.any():
-            _, (iy, ix) = ndi.distance_transform_edt(~valid, return_indices=True)
             out[need] = out[iy[need], ix[need]]
+        # below it (the belly strip) only a margin round the mapped paint: the mesh's edge triangles (the belly
+        # fairing's run to the sheet's last rows) sample texels the map's raster only half covers
+        edge = ~region & ~valid & (dist <= 8)
+        out[edge] = out[iy[edge], ix[edge]]
     return out
 
 if __name__ == '__main__':

@@ -57,28 +57,44 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 // the belly fairing bulges below the keel around the wing box
 const FAIRING = (x) => 0.1 * smooth(10.6, 12.6, x) * (1 - smooth(19.6, 21.8, x));
 
-// Ahead of the wing the kit's layout bends: lines that run level along the aircraft curve up
-// toward the nose on the sheet (the kit's guide lines show it). For each distance from the nose
-// (kit px) this gives where the sheet has the lines that lie at rows 84, 290, 545 and 847 of the
-// straight part of a strip, so a row read as if the strip were straight can be moved onto them.
-const NOSE_ROWS = [84, 290, 545, 847];
-const NOSE_BEND = [
-  [500, 79.5, 165.6, 370.5, 817], [600, 72, 163.3, 380.5, 817], [700, 67, 162.7, 387.5, 817],
-  [800, 64, 162.3, 396, 817], [900, 64, 168, 415, 817], [1000, 67, 195, 447, 817.5],
-  [1100, 72.5, 228, 485.5, 831], [1200, 78.5, 265, 518.5, 840.5], [1300, 82.5, 282.5, 537.5, 845.5],
-  [1400, 84.5, 289.5, 544.5, 847], [1500, 84.5, 290.5, 545.5, 847.5],
-];
-function noseRow(fromNose, y) {
-  if (fromNose >= 1500) return y;
-  const k = Math.max(500, fromNose);
-  let i = 0;
-  while (NOSE_BEND[i + 1][0] < k) i++;
-  const A = NOSE_BEND[i], B = NOSE_BEND[i + 1], f = (k - A[0]) / (B[0] - A[0]);
-  const ys = [0, ...NOSE_ROWS.map((_, j) => A[j + 1] + (B[j + 1] - A[j + 1]) * f), 921];
-  const rows = [0, ...NOSE_ROWS, 921];
-  let j = 0;
-  while (j < rows.length - 2 && y > rows[j + 1]) j++;
-  return ys[j] + (ys[j + 1] - ys[j]) * (y - rows[j]) / (rows[j + 1] - rows[j]);
+// Where NVAN's fuselage sheet shows at each point of the side view, measured on NVAN's own model
+// (remap/nvan-a320/side-view.png, made by tools/remap/side_view_table.py): every 5 cm aft of the nose
+// tip and every 2.5 cm up from 4.2 m above the keel line, for the left side (rows 0-174) and the
+// right (175-349). Paint that runs level on the aircraft runs level here, nose and tail cone included.
+const WRAP = { ni: 752, nj: 175, dx: 0.05, dz: 0.025, ztop: 4.2 };
+const wraps = new WeakMap();
+function wrapOf(img) {
+  if (!img) return null;
+  if (wraps.has(img)) return wraps.get(img);
+  const { d } = pixelsOf(img, WRAP.ni, WRAP.nj * 2, true);
+  const n = WRAP.ni * WRAP.nj * 2, x = new Float32Array(n), y = new Float32Array(n), ok = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2];
+    x[i] = (R << 4) | (G >> 4); y[i] = ((G & 15) << 8) | B; ok[i] = d[i * 4 + 3] > 127 ? 1 : 0;
+  }
+  const w = { x, y, ok };
+  wraps.set(img, w);
+  return w;
+}
+// sheet position (4096 px) at m metres from the nose and z above the keel, on one side; null off it.
+// Between table points it blends, except across a seam of the sheet, where it takes the nearest.
+function wrapAt(w, right, m, z, out) {
+  const fi = Math.min(WRAP.ni - 1.001, Math.max(0, m / WRAP.dx));
+  const fj = Math.min(WRAP.nj - 1.001, Math.max(0, (WRAP.ztop - z) / WRAP.dz));
+  const i0 = fi | 0, j0 = fj | 0, a = fi - i0, b = fj - j0, base = right ? WRAP.ni * WRAP.nj : 0;
+  const k = [base + j0 * WRAP.ni + i0, base + j0 * WRAP.ni + i0 + 1, base + (j0 + 1) * WRAP.ni + i0, base + (j0 + 1) * WRAP.ni + i0 + 1];
+  const wt = [(1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b];
+  let best = 0, sw = 0, sx = 0, sy = 0, lo = 1e9, hi = -1e9, loy = 1e9, hiy = -1e9;
+  for (let q = 0; q < 4; q++) {
+    if (!w.ok[k[q]]) continue;
+    if (wt[q] > wt[best] || !w.ok[k[best]]) best = q;
+    sw += wt[q]; sx += w.x[k[q]] * wt[q]; sy += w.y[k[q]] * wt[q];
+    lo = Math.min(lo, w.x[k[q]]); hi = Math.max(hi, w.x[k[q]]); loy = Math.min(loy, w.y[k[q]]); hiy = Math.max(hiy, w.y[k[q]]);
+  }
+  if (!sw) return null;
+  if (hi - lo > 40 || hiy - loy > 40) { out[0] = w.x[k[best]]; out[1] = w.y[k[best]]; }
+  else { out[0] = sx / sw; out[1] = sy / sw; }
+  return out;
 }
 
 // Wing, engines and undercarriage follow Airbus's side views (Aircraft Characteristics, figures
@@ -244,9 +260,10 @@ function lighting(theta) {
 
 /**
  * canvas: target; images: { a320_fuselage, a320_tail, a320_wings, a320_engines_* } (images or bitmaps,
- * square, any size); zones: the same keys, the kit's zone maps; side: 'left' | 'right'; engine: sheet id.
+ * square, any size); zones: the same keys, the kit's zone maps; side: 'left' | 'right'; engine: sheet id;
+ * wrap: the side-view table image (remap/nvan-a320/side-view.png).
  */
-export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engines_cfm', dark = false, zones = {} } = {}) {
+export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engines_cfm', dark = false, zones = {}, wrap = null } = {}) {
   const W = canvas.width, H = canvas.height;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, W, H);
@@ -337,22 +354,17 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
   // ---- fuselage, belly fairing, windows and the tailplane's root
   const ROOTS = [[2872, 1220, 3700, 1512], [388, 3072, 1220, 3352]]; // stabiliser root on the left and right rear strips
   if (fus) {
-    const S = fus.size, k = S / KIT, strip = 921.6;
+    const S = fus.size, k = S / KIT;
     const glass = zones.a320_fuselage ? glassMask(zones.a320_fuselage, S) : null;
+    const W8 = wrapOf(wrap), at = [0, 0];
     layer((put) => {
       const x0 = Math.floor(Math.min(X(0), X(LEN))), x1 = Math.ceil(Math.max(X(0), X(LEN)));
       for (let px = x0; px <= x1; px++) {
         const m = M(px + 0.5);
         if (m < 0 || m > LEN) continue;
-        const u = m / LEN;
         const yt = Y(TOP(m)), yb = Y(BOT(m)), ybb = Y(BOT(m) - FAIRING(m));
-        // which strip: left 1 (front) and 2 (rear), nose at the left; right 3 and 4, nose at the right
-        let sx, sy0;
-        if (!flip) { if (u < 0.5) { sx = u * 2 * KIT; sy0 = 0; } else { sx = (u - 0.5) * 2 * KIT; sy0 = strip; } }
-        else { if (u < 0.5) { sx = KIT - u * 2 * KIT; sy0 = 2 * strip; } else { sx = KIT - (u - 0.5) * 2 * KIT; sy0 = 3 * strip; } }
-        sx = Math.min(KIT - 1, Math.max(0, sx));
         // texture footprint of one screen pixel along the fuselage, for a little supersampling
-        const du = (2 * KIT / LEN) / s * k * 0.25;
+        const du = (2 * KIT / LEN) / s * k * 0.25 * (flip ? -1 : 1);
         for (let py = Math.floor(yt); py <= Math.ceil(ybb); py++) {
           let a = 255;
           if (py < yt) a = 255 * (1 - (yt - py));
@@ -363,7 +375,9 @@ export function drawProfile(canvas, images, { side = 'left', engine = 'a320_engi
             const t = Math.min(1, Math.max(0, (py + 0.5 - yt) / (yb - yt)));
             const v = Math.acos(1 - 2 * t) / Math.PI;    // crown 0 .. keel 1, as seen from the side
             theta = Math.PI * v;
-            const ky = sy0 + (u < 0.5 ? noseRow(flip ? KIT - sx : sx, v * (strip - 1)) : v * (strip - 1));
+            const z = (groundY - py - 0.5) / s + GROUND;
+            if (!W8 || !wrapAt(W8, flip, m, Math.min(TOP(m), Math.max(BOT(m), z)), at)) continue;
+            const sx = at[0], ky = at[1];
             const tx = sx * k, ty = ky * k;
             const zc = fus.z ? fus.z[((ty | 0) * S + (tx | 0)) * 4] & 3 : 1;
             const root = ROOTS.find(([ax, ay, bx, by]) => sx >= ax && sx <= bx && ky >= ay && ky <= by);

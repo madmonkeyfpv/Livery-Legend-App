@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { textureKey, detectLayout, selcalFromCfg, sampleColour, parseMap, inflate, applyMap, tintSheet, LAYOUTS } from '../app/js/simimport.js';
+import { textureKey, detectLayout, selcalFromCfg, sampleColour, parseMap, inflate, applyMap, tintSheet, fixSeams, FUSELAGE_SEAMS, LAYOUTS } from '../app/js/simimport.js';
 import { decodeDDS } from '../app/js/dds.js';
 import { SIZE } from '../app/js/kit.js';
 import { ROOT } from './helpers.mjs';
@@ -79,6 +79,28 @@ test('lookup maps read the right source texel, and leave the rest white', async 
   zones.data.fill(1);
   const tinted = tintSheet(white, zones, [19, 26, 41]);
   assert.deepEqual([...tinted.data.subarray(0, 3)], [19, 26, 41]);
+});
+
+test('rows beside a fuselage strip seam take the paint of their own strip', () => {
+  const data = new Uint8Array(SIZE * SIZE * 4), sourced = new Uint8Array(SIZE * SIZE);
+  // as a 1024² map fills them: each 4k row takes the strip under its nearest map texel's centre
+  const keelRow = (r, b) => (Math.round((r + 0.5) / 4 - 0.5) + 0.5) * 4 < b;
+  for (let r = 0; r < SIZE; r++) {
+    const b = FUSELAGE_SEAMS.find((x) => Math.abs(r - x) < 20);
+    const keel = b !== undefined && keelRow(r, b);
+    data.fill(keel ? 200 : 250, r * SIZE * 4, (r + 1) * SIZE * 4);
+    sourced.fill(keel ? 1 : 0, r * SIZE, (r + 1) * SIZE);
+  }
+  assert.equal(data[1843 * SIZE * 4], 200);                      // the crown's first row read from the keel
+  assert.equal(data[920 * SIZE * 4], 250);                       // a keel row read from the crown
+  fixSeams({ data, sourced }, FUSELAGE_SEAMS, 1024);
+  const at = (r) => data[(r * SIZE + 500) * 4];
+  assert.deepEqual([919, 920, 921, 922].map(at), [200, 200, 225, 250]);   // 921 is cut by the line at 921.5
+  assert.deepEqual([1842, 1843, 1844].map(at), [200, 250, 250]);
+  assert.deepEqual([2763, 2764].map(at), [200, 250]);
+  assert.equal(sourced[1843 * SIZE + 500], 0);
+  assert.equal(sourced[920 * SIZE + 500], 1);
+  assert.deepEqual(LAYOUTS.find((l) => l.id === 'fenix-a320').sheets[0].seams, FUSELAGE_SEAMS);
 });
 
 const FENIX_ZIP = process.env.FENIX_ZIP;
