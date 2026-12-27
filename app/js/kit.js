@@ -15,7 +15,7 @@ export const SHEETS = [
       { n: 4, name: 'Right side, rear', rect: [0, 2765, 4096, 921] },
       { n: 5, name: 'Belly fairing', rect: [0, 3686, 2460, 410] },
     ],
-    registration: [[960, 1418, 368, 72], [2960, 3268, 368, 72]],
+    registration: [[960, 1409, 368, 72], [2960, 3259, 368, 72]],
   },
   {
     id: 'a320_tail', label: 'Tail', numbers: '13–16',

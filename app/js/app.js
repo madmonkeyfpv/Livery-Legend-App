@@ -292,10 +292,11 @@ async function drawPlane() {
     images[id] = await loadImg(url);
     zones[id] = await loadImg(`kit/${id}.zones.png`);
   }
+  const wrap = await loadImg('remap/nvan-a320/side-view.png');
   if (token !== drawToken) return;
   const c = $('profile');
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-  drawProfile(c, images, { side: state.side, engine: state.engine || 'a320_engines_cfm', dark, zones });
+  drawProfile(c, images, { side: state.side, engine: state.engine || 'a320_engines_cfm', dark, zones, wrap });
 }
 document.querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => {
   state.side = b.dataset.side;
